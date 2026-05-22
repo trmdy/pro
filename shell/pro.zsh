@@ -236,10 +236,28 @@ _pro_completion() {
           'delete:delete (trash)'
           'help:show help'
         )
+        case "${words[2]}" in
+          wt)
+            subs+=(
+              'm:merge worktree into target'
+              'merge:merge worktree into target'
+              'M:merge all worktrees in current project atomically'
+              'merge-all:merge all worktrees in current project atomically'
+            )
+            ;;
+          co)
+            subs+=(
+              'y:sync checkout (ff-only) from origin'
+              'sync:sync checkout (ff-only) from origin'
+              'Y:sync all checkouts in current project atomically'
+              'sync-all:sync all checkouts in current project atomically'
+            )
+            ;;
+        esac
         _describe -t pro-slot-subs "${words[2]} subcommand" subs
       elif (( CURRENT >= 4 )); then
         case "${words[3]}" in
-          s|switch|d|delete|rm|remove)
+          s|switch|d|delete|rm|remove|m|merge|y|sync)
             local slot dirs base targets
             slot="${words[2]}"
             case "$slot" in

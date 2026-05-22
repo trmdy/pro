@@ -329,4 +329,124 @@ rm -f "$probe"
   co c exec-co -x "pwd > $probe")
 test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/checkouts/main/exec-co"
 
+# ----- pro wt merge-all (batch, atomic) -----
+
+# Clean slate: the exec-c worktree from earlier is still around. Remove it so
+# the batch suite starts with a known empty worktree set in repos/main.
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d exec-c) >/dev/null
+
+# Happy path: three non-conflicting worktrees, batch-merge.
+ma1=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c ma-one)
+printf 'one\n' > "$ma1/ma-1"; git -C "$ma1" add ma-1; git -C "$ma1" commit -q -m "ma one"
+ma2=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c ma-two)
+printf 'two\n' > "$ma2/ma-2"; git -C "$ma2" add ma-2; git -C "$ma2" commit -q -m "ma two"
+ma3=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c ma-three)
+printf 'three\n' > "$ma3/ma-3"; git -C "$ma3" add ma-3; git -C "$ma3" commit -q -m "ma three"
+
+main_before=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M) >/dev/null
+main_after=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+# main advanced by exactly three squashed commits, history stays linear.
+test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-list --count "$main_before..$main_after")" = "3"
+test -z "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-list --merges "$main_before..$main_after")"
+test ! -d "$ma1" && test ! -d "$ma2" && test ! -d "$ma3"
+! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-one
+! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-two
+! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-three
+
+# Preflight rejection: one dirty worktree aborts the whole batch, no state mutated.
+mb1=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c mb-one)
+printf 'a\n' > "$mb1/mb-1"; git -C "$mb1" add mb-1; git -C "$mb1" commit -q -m "mb a"
+mb2=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c mb-two)
+printf 'b\n' > "$mb2/mb-2"; git -C "$mb2" add mb-2; git -C "$mb2" commit -q -m "mb b"
+printf 'dirt\n' > "$mb2/uncommitted.txt"
+main_before=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+mb1_sha=$(git -C "$mb1" rev-parse HEAD)
+mb2_sha=$(git -C "$mb2" rev-parse HEAD)
+! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M) >/dev/null 2>&1
+test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)" = "$main_before"
+test -d "$mb1" && test -d "$mb2"
+test "$(git -C "$mb1" rev-parse HEAD)" = "$mb1_sha"
+test "$(git -C "$mb2" rev-parse HEAD)" = "$mb2_sha"
+# Resolve dirt, retry, should merge both.
+rm "$mb2/uncommitted.txt"
+(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M) >/dev/null
+test ! -d "$mb1" && test ! -d "$mb2"
+
+# Conflict rollback: two worktrees touching the same file with different contents.
+# ma-one is merged first (cleanly), then ma-two's rebase conflicts; everything
+# must be reset to the pre-batch state.
+mc1=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c mc-one)
+printf 'one\n' > "$mc1/shared.txt"; git -C "$mc1" add shared.txt; git -C "$mc1" commit -q -m "mc one"
+mc2=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c mc-two)
+printf 'two\n' > "$mc2/shared.txt"; git -C "$mc2" add shared.txt; git -C "$mc2" commit -q -m "mc two"
+main_before=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+mc1_sha=$(git -C "$mc1" rev-parse HEAD)
+mc2_sha=$(git -C "$mc2" rev-parse HEAD)
+! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M) >/dev/null 2>&1
+test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)" = "$main_before"
+test -d "$mc1" && test -d "$mc2"
+test "$(git -C "$mc1" rev-parse HEAD)" = "$mc1_sha"
+test "$(git -C "$mc2" rev-parse HEAD)" = "$mc2_sha"
+# Cleanup so subsequent suites start clean.
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d mc-one --force -D) >/dev/null
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d mc-two --force -D) >/dev/null
+
+# ----- pro co sync / sync-all -----
+
+# Single sync ff-only: create a checkout, advance primary, sync the checkout.
+sy=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c sync-one)
+git -C "$tmp_root/lab/wtdemo/repos/main" commit -q --allow-empty -m "advance 1"
+new_main=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+test "$(git -C "$sy" rev-parse HEAD)" != "$new_main"
+(cd "$sy" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y) >/dev/null
+test "$(git -C "$sy" rev-parse HEAD)" = "$new_main"
+
+# Single sync refuses when checkout is dirty.
+printf 'dirt\n' > "$sy/uncommitted.txt"
+! (cd "$sy" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y) >/dev/null 2>&1
+rm "$sy/uncommitted.txt"
+
+# Single sync fails ff-only when checkout has diverged. State unchanged on failure.
+git -C "$sy" commit -q --allow-empty -m "local fork"
+sy_diverged=$(git -C "$sy" rev-parse HEAD)
+git -C "$tmp_root/lab/wtdemo/repos/main" commit -q --allow-empty -m "advance fork"
+! (cd "$sy" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y) >/dev/null 2>&1
+test "$(git -C "$sy" rev-parse HEAD)" = "$sy_diverged"
+# Reset sy back so the next tests start fresh.
+git -C "$sy" reset --hard HEAD~1 >/dev/null
+(cd "$sy" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y) >/dev/null
+
+# sync-all: three checkouts, advance primary, batch syncs all of them.
+sa1=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c sa-one)
+sa2=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c sa-two)
+git -C "$tmp_root/lab/wtdemo/repos/main" commit -q --allow-empty -m "advance 2"
+newer_main=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co Y) >/dev/null
+test "$(git -C "$sy"  rev-parse HEAD)" = "$newer_main"
+test "$(git -C "$sa1" rev-parse HEAD)" = "$newer_main"
+test "$(git -C "$sa2" rev-parse HEAD)" = "$newer_main"
+
+# sync-all preflight: one dirty checkout aborts the whole batch.
+printf 'd\n' > "$sa1/uncommitted.txt"
+git -C "$tmp_root/lab/wtdemo/repos/main" commit -q --allow-empty -m "advance 3"
+new3=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co Y) >/dev/null 2>&1
+# Nothing moved.
+test "$(git -C "$sa1" rev-parse HEAD)" = "$newer_main"
+test "$(git -C "$sa2" rev-parse HEAD)" = "$newer_main"
+test "$(git -C "$sy"  rev-parse HEAD)" = "$newer_main"
+rm "$sa1/uncommitted.txt"
+
+# sync-all rollback: alphabetical order is sa-one, sa-two, sync-one. Diverge
+# sa-two so it fails in the middle; the already-synced sa-one must be reset.
+git -C "$sa2" commit -q --allow-empty -m "sa-two local fork"
+sa2_diverged=$(git -C "$sa2" rev-parse HEAD)
+sa1_before=$(git -C "$sa1" rev-parse HEAD)
+sy_before=$(git -C "$sy" rev-parse HEAD)
+! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co Y) >/dev/null 2>&1
+test "$(git -C "$sa1" rev-parse HEAD)" = "$sa1_before"
+test "$(git -C "$sa2" rev-parse HEAD)" = "$sa2_diverged"
+test "$(git -C "$sy"  rev-parse HEAD)" = "$sy_before"
+
 printf 'ok\n'

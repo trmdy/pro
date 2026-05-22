@@ -71,7 +71,9 @@ Usage:
   pro move project SRC DST Move project to area/project
   pro move repo SRC DST     Move repo to project or project/repo
   pro wt [sub] [args]      Manage git worktrees beside repos/ (see: pro wt help)
+                             subs: l c s d m M (merge-all)
   pro co [sub] [args]      Manage long-lived clones beside repos/ (see: pro co help)
+                             subs: l c s d y (sync) Y (sync-all)
   pro root                 Print project root
 
 Environment:

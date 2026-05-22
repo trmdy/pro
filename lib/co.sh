@@ -18,6 +18,13 @@ Usage:
   pro co d|delete <name>       Move checkout to ~/.Trash
                                  --force allow unmerged/uncommitted work
                                  --hard  delete permanently (skip trash)
+  pro co y|sync [name]         Fetch + ff-only from origin/<current branch>.
+                                 Refuses dirty or detached state. No NAME = use
+                                 current checkout.
+  pro co Y|sync-all            Sync every checkout in current project atomically:
+                                 preflight (refuse if any dirty/detached); on any
+                                 ff failure, all prior syncs in the batch are
+                                 reset to their pre-sync SHAs.
 
 Inside a multi-repo project, qualify with REPO:NAME.
 Templates in -x: {{branch}}, {{worktree_path}}, {{path}}.
@@ -190,6 +197,150 @@ cmd_co_delete() {
   build_index --quiet
 }
 
+# Fetch + ff-only sync of one checkout. Refuses dirty or detached state.
+# Calls die on failure (so the parent shell sees the error). Batch callers
+# should run this in a subshell to isolate the exit.
+_co_sync_one() {
+  local co_dir="$1" branch before after
+  [ -d "$co_dir" ] || die "checkout not found: $co_dir"
+  [ -z "$(git -C "$co_dir" status --porcelain 2>/dev/null)" ] \
+    || die "checkout has uncommitted changes: $co_dir"
+  branch=$(git -C "$co_dir" symbolic-ref --short HEAD 2>/dev/null) \
+    || die "checkout HEAD is detached: $co_dir"
+  git -C "$co_dir" remote get-url origin >/dev/null 2>&1 \
+    || die "checkout has no origin remote: $co_dir"
+
+  git -C "$co_dir" fetch --quiet origin "$branch" >&2 \
+    || die "fetch failed: $co_dir on $branch"
+  git -C "$co_dir" show-ref --verify --quiet "refs/remotes/origin/$branch" \
+    || die "origin has no '$branch': $co_dir"
+
+  before=$(git -C "$co_dir" rev-parse HEAD)
+  git -C "$co_dir" merge --ff-only "origin/$branch" >&2 \
+    || die "fast-forward of '$branch' failed (would not be linear): $co_dir"
+  after=$(git -C "$co_dir" rev-parse HEAD)
+
+  if [ "$before" = "$after" ]; then
+    printf 'unchanged %s\t%s\n' "$co_dir" "$branch"
+  else
+    printf 'synced %s\t%s\t%s..%s\n' "$co_dir" "$branch" "$(printf %s "$before" | cut -c1-7)" "$(printf %s "$after" | cut -c1-7)"
+  fi
+}
+
+cmd_co_sync() {
+  local arg=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) shift; break ;;
+      -?*) die "unknown co sync flag: $1" ;;
+      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+    esac
+  done
+
+  local area project repo name co_dir target ctx kind
+  if [ -n "$arg" ]; then
+    target=$(resolve_slot_target "$arg")
+    area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+    project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+    repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+    name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  else
+    ctx=$(repo_context_for "$PWD")
+    kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+    [ "$kind" = checkout ] || die "no checkout specified; run inside a checkout or pass NAME"
+    area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+    project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+    repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
+    name=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $5}')
+  fi
+  co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
+  _co_sync_one "$co_dir"
+}
+
+# Discover all checkouts in the current project (across all repos in checkouts/).
+# Populates the caller's COS array. Sets AREA/PROJECT.
+_co_collect_in_project() {
+  local ctx kind co_base repo_dir co
+  ctx=$(repo_context_for "$PWD")
+  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  case "$kind" in
+    primary|worktree|checkout|project)
+      AREA=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      PROJECT=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      ;;
+    *) die "run inside a project, primary repo, worktree, or checkout" ;;
+  esac
+  co_base="$(root_path)/$AREA/$PROJECT/checkouts"
+  [ -d "$co_base" ] || return 0
+  while IFS= read -r repo_dir; do
+    [ -d "$repo_dir" ] || continue
+    while IFS= read -r co; do
+      [ -d "$co/.git" ] || [ -f "$co/.git" ] || continue
+      COS+=("$co")
+    done < <(find "$repo_dir" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort)
+  done < <(find "$co_base" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort)
+}
+
+cmd_co_sync_all() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) shift; break ;;
+      -?*) die "unknown co sync-all flag: $1" ;;
+      *) die "co sync-all takes no positional arguments" ;;
+    esac
+  done
+
+  local AREA PROJECT
+  local -a COS=()
+  _co_collect_in_project
+  [ ${#COS[@]} -gt 0 ] || { printf 'no checkouts in %s/%s\n' "$AREA" "$PROJECT" >&2; return 0; }
+
+  # Preflight: reject dirty / detached / origin-less.
+  local -a dirty=() detached=() noremote=()
+  local co branch
+  for co in "${COS[@]}"; do
+    if [ -n "$(git -C "$co" status --porcelain 2>/dev/null)" ]; then
+      dirty+=("$co"); continue
+    fi
+    branch=$(git -C "$co" symbolic-ref --short HEAD 2>/dev/null || true)
+    [ -n "$branch" ] || { detached+=("$co"); continue; }
+    git -C "$co" remote get-url origin >/dev/null 2>&1 || noremote+=("$co")
+  done
+  if [ ${#dirty[@]} -gt 0 ] || [ ${#detached[@]} -gt 0 ] || [ ${#noremote[@]} -gt 0 ]; then
+    [ ${#dirty[@]}    -gt 0 ] && { printf 'dirty:\n'           >&2; printf '  %s\n' "${dirty[@]}"    >&2; }
+    [ ${#detached[@]} -gt 0 ] && { printf 'detached HEAD:\n'   >&2; printf '  %s\n' "${detached[@]}" >&2; }
+    [ ${#noremote[@]} -gt 0 ] && { printf 'no origin remote:\n' >&2; printf '  %s\n' "${noremote[@]}" >&2; }
+    die "refusing to sync"
+  fi
+
+  # Snapshot SHAs so we can roll back.
+  local n=${#COS[@]} i
+  local -a co_before=()
+  for ((i = 0; i < n; i++)); do
+    co_before[$i]=$(git -C "${COS[$i]}" rev-parse HEAD)
+  done
+
+  local synced=0
+  for ((i = 0; i < n; i++)); do
+    co="${COS[$i]}"
+    printf '[%d/%d] syncing %s\n' "$((i + 1))" "$n" "$co" >&2
+    if ! ( _co_sync_one "$co" ); then
+      printf 'pro: sync failed at %s; rolling back %d earlier checkout(s)\n' "$co" "$i" >&2
+      local j cur
+      for ((j = i - 1; j >= 0; j--)); do
+        cur=$(git -C "${COS[$j]}" rev-parse HEAD 2>/dev/null || true)
+        if [ "$cur" != "${co_before[$j]}" ]; then
+          git -C "${COS[$j]}" reset --hard "${co_before[$j]}" >&2 2>/dev/null || true
+        fi
+      done
+      die "atomic sync-all aborted at $co"
+    fi
+    synced=$((synced + 1))
+  done
+
+  printf 'synced %d checkout(s) in %s/%s\n' "$synced" "$AREA" "$PROJECT" >&2
+}
+
 cmd_co() {
   local sub="${1:-}"
   case "$sub" in
@@ -203,10 +354,12 @@ cmd_co() {
         *) cmd_co_help ;;
       esac
       ;;
-    l|list)             shift; cmd_co_list   "$@" ;;
-    c|create)           shift; cmd_co_create "$@" ;;
-    s|switch)           shift; cmd_co_switch "$@" ;;
-    d|delete|rm|remove) shift; cmd_co_delete "$@" ;;
-    *) die "unknown co subcommand: $sub (try: l|c|s|d|help)" ;;
+    l|list)             shift; cmd_co_list     "$@" ;;
+    c|create)           shift; cmd_co_create   "$@" ;;
+    s|switch)           shift; cmd_co_switch   "$@" ;;
+    d|delete|rm|remove) shift; cmd_co_delete   "$@" ;;
+    y|sync)             shift; cmd_co_sync     "$@" ;;
+    Y|sync-all)         shift; cmd_co_sync_all "$@" ;;
+    *) die "unknown co subcommand: $sub (try: l|c|s|d|y|Y|help)" ;;
   esac
 }
