@@ -128,12 +128,31 @@ pro wt                 # list worktrees in this project/repo
 pro wt feat-x          # switch (or create + switch if missing)
 pro wt c feat-x        # create
 pro wt s -c feat-x     # switch, creating if needed
-pro wt d feat-x        # trash (--force for unmerged work, --hard to skip trash)
+pro wt d feat-x        # trash + delete branch if merged
+                       #   --force          uncommitted/unmerged work
+                       #   --hard           skip trash, delete permanently
+                       #   --no-delete-branch
+                       #   -D               force-delete unmerged branch
+pro wt m feat-x        # rebase, squash, ff target, remove worktree + branch
+                       #   --no-squash      keep individual commits
+                       #   -m "msg"         squashed commit message
+                       #   -t main          override target branch
+                       #   --no-remove      keep worktree (and branch)
+```
+
+Run a command in the worktree with `-x` (template variables: `{{branch}}`,
+`{{worktree_path}}`, `{{path}}`):
+
+```bash
+pro wt c feat-x -x claude
+pro wt feat-x  -x 'code {{worktree_path}}'
+pro wt s feat-x -x 'tmux new -s {{branch}}'
 ```
 
 `pro co` mirrors the same surface for full clones. `pro co c <name>` does
 `git clone --local <primary>` so objects are hardlinked. Pass `--from-origin`
-to clone fresh from the remote instead.
+to clone fresh from the remote instead. `-x` works on `co c|s|<name>` too.
 
-When sourcing `shell/pro.zsh`, `pro wt c|s|<name>` and `pro co c|s|<name>` also
-`cd` into the result.
+When sourcing `shell/pro.zsh`, `pro wt c|s|m|<name>` and `pro co c|s|<name>` cd
+into the result; with `-x` the shell skips the cd and the command runs in the
+target (replacing the wt process).

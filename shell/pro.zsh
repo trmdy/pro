@@ -6,6 +6,22 @@ _pro_bin="${PRO_BIN:-$HOME/Projects/oss/pro/repos/pro/bin/pro}"
 
 unalias pro 2>/dev/null || true
 
+_pro_run_or_cd() {
+  local sub="$1"; shift
+  local a
+  for a in "$@"; do
+    case "$a" in
+      -x|--execute|--execute=*)
+        "$_pro_bin" "$sub" "$@"
+        return
+        ;;
+    esac
+  done
+  local dest
+  dest="$("$_pro_bin" "$sub" "$@")" || return
+  [[ -n "$dest" ]] && builtin cd "$dest"
+}
+
 pro() {
   case "${1:-}" in
     cd)
@@ -20,18 +36,14 @@ pro() {
         ""|l|list|d|delete|rm|remove|help|-h|--help)
           "$_pro_bin" "$sub" "$@"
           ;;
-        c|create|s|switch)
-          local dest
-          dest="$("$_pro_bin" "$sub" "$@")" || return
-          builtin cd "$dest"
+        c|create|s|switch|m|merge)
+          _pro_run_or_cd "$sub" "$@"
           ;;
         -*)
           "$_pro_bin" "$sub" "$@"
           ;;
         *)
-          local dest
-          dest="$("$_pro_bin" "$sub" "$@")" || return
-          builtin cd "$dest"
+          _pro_run_or_cd "$sub" "$@"
           ;;
       esac
       ;;

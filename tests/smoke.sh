@@ -136,7 +136,9 @@ test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped)" = "$tmp_root/tools/box/
 # Set up a project + primary with an initial commit so worktrees/clones work.
 mkdir -p "$tmp_root/lab/wtdemo/repos/main"
 git -C "$tmp_root/lab/wtdemo/repos/main" init -q -b main
-git -C "$tmp_root/lab/wtdemo/repos/main" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$tmp_root/lab/wtdemo/repos/main" config user.email t@t
+git -C "$tmp_root/lab/wtdemo/repos/main" config user.name  t
+git -C "$tmp_root/lab/wtdemo/repos/main" commit -q --allow-empty -m init
 PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/lab/wtdemo" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" fix  "$tmp_root/lab/wtdemo" >/dev/null
 
@@ -177,7 +179,7 @@ printf '%s\n' "$list_wt" | grep -q $'main\tfeat-x\t'
 ! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-x) >/dev/null 2>&1
 
 # wt d with unmerged commits is blocked without --force.
-git -C "$new_wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m work
+git -C "$new_wt" commit -q --allow-empty -m work
 ! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-y) >/dev/null 2>&1
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-y --force) >/dev/null
 test ! -d "$new_wt"
@@ -190,7 +192,9 @@ test ! -d "$wt_dir"
 # Multi-repo project requires REPO:NAME qualification.
 mkdir -p "$tmp_root/lab/wtdemo/repos/other"
 git -C "$tmp_root/lab/wtdemo/repos/other" init -q -b main
-git -C "$tmp_root/lab/wtdemo/repos/other" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$tmp_root/lab/wtdemo/repos/other" config user.email t@t
+git -C "$tmp_root/lab/wtdemo/repos/other" config user.name  t
+git -C "$tmp_root/lab/wtdemo/repos/other" commit -q --allow-empty -m init
 PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/lab/wtdemo" >/dev/null
 ! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-ambiguous) >/dev/null 2>&1
 qual=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c other:feat-q)
@@ -223,5 +227,102 @@ ls "$trash" | grep -q "^co-wtdemo-main-review-"
 
 # co c --from-origin requires an origin remote.
 ! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c origin-fail --from-origin) >/dev/null 2>&1
+
+# ----- pro wt merge -----
+
+# Branch cleanup on safe delete: feat-here exists from earlier setup, no commits ahead -> merged.
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-here) >/dev/null
+! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/feat-here
+
+# Create a worktree with commits, then merge it.
+mrg_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c merge-me)
+printf 'one\n' > "$mrg_wt/file-a"; git -C "$mrg_wt" add file-a; git -C "$mrg_wt" commit -q -m "first wt commit"
+printf 'two\n' > "$mrg_wt/file-b"; git -C "$mrg_wt" add file-b; git -C "$mrg_wt" commit -q -m "second wt commit"
+main_before=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+result=$(cd "$mrg_wt" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge merge-me)
+test "$result" = "$tmp_root/lab/wtdemo/repos/main"
+# main advanced by exactly one squashed commit.
+main_after=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+test "$main_before" != "$main_after"
+test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-list --count "$main_before..$main_after")" = "1"
+test "$(git -C "$tmp_root/lab/wtdemo/repos/main" log -1 --format='%s' main)" = "first wt commit"
+test ! -d "$mrg_wt"
+! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/merge-me
+
+# --no-squash keeps individual commits.
+ns_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c no-squash)
+printf 'a\n' > "$ns_wt/ns-a"; git -C "$ns_wt" add ns-a; git -C "$ns_wt" commit -q -m "a"
+printf 'b\n' > "$ns_wt/ns-b"; git -C "$ns_wt" add ns-b; git -C "$ns_wt" commit -q -m "b"
+main_before=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+(cd "$ns_wt" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge --no-squash no-squash) >/dev/null
+main_after=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
+test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-list --count "$main_before..$main_after")" = "2"
+
+# Custom commit message.
+m_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c custom-msg)
+printf 'x\n' > "$m_wt/cm-a"; git -C "$m_wt" add cm-a; git -C "$m_wt" commit -q -m "internal subject"
+printf 'y\n' > "$m_wt/cm-b"; git -C "$m_wt" add cm-b; git -C "$m_wt" commit -q -m "more work"
+(cd "$m_wt" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge -m "publish: my feature" custom-msg) >/dev/null
+test "$(git -C "$tmp_root/lab/wtdemo/repos/main" log -1 --format='%s' main)" = "publish: my feature"
+
+# merge refuses on dirty wt.
+d_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c dirty)
+printf 'x\n' > "$d_wt/dirty-a"; git -C "$d_wt" add dirty-a; git -C "$d_wt" commit -q -m "x"
+printf 'dirt\n' > "$d_wt/uncommitted.txt"
+! (cd "$d_wt" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge dirty) >/dev/null 2>&1
+rm "$d_wt/uncommitted.txt"
+(cd "$d_wt" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge dirty) >/dev/null
+
+# ----- branch cleanup behavior on wt d -----
+
+# Default: branch deleted when merged.
+c_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c clean-branch)
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d clean-branch) >/dev/null
+! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/clean-branch
+
+# --no-delete-branch keeps the merged branch.
+k_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c keep-branch)
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d keep-branch --no-delete-branch) >/dev/null
+git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/keep-branch
+
+# Unmerged branch: default keeps it (after --force on the wt removal).
+u_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c unmerged)
+printf 'u\n' > "$u_wt/u-a"; git -C "$u_wt" add u-a; git -C "$u_wt" commit -q -m work
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d unmerged --force) >/dev/null
+git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/unmerged
+
+# -D force-deletes the unmerged branch.
+f_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c force-del)
+printf 'f\n' > "$f_wt/f-a"; git -C "$f_wt" add f-a; git -C "$f_wt" commit -q -m work
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d force-del --force -D) >/dev/null
+! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/force-del
+
+# ----- -x / --execute -----
+
+probe="$tmp_root/probe.txt"
+
+# wt c -x runs CMD in the new worktree, with templates expanded.
+rm -f "$probe"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" \
+  wt c exec-c -x "pwd > $probe; echo {{branch}} >> $probe")
+test "$(sed -n 1p "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-c"
+test "$(sed -n 2p "$probe")" = "exec-c"
+
+# wt s -x runs CMD in an existing worktree.
+rm -f "$probe"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s exec-c -x "pwd > $probe")
+test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-c"
+
+# Bare-name smart with -x: create-and-exec for missing wt.
+rm -f "$probe"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" \
+  wt exec-smart -x "pwd > $probe")
+test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-smart"
+
+# co c -x runs CMD in the new checkout.
+rm -f "$probe"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" \
+  co c exec-co -x "pwd > $probe")
+test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/checkouts/main/exec-co"
 
 printf 'ok\n'
