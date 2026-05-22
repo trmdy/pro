@@ -1,0 +1,109 @@
+# pro
+
+`pro` is a small Bash CLI for managing a human-first project tree:
+
+```text
+~/Projects/
+  oss/
+    area.json
+    pro/
+      project.json
+      repos/
+        pro/
+```
+
+It is intentionally folder-native. You can create directories yourself, then run:
+
+```bash
+pro init
+pro fix
+```
+
+## Commands
+
+```bash
+pro init [path]          # create or repair metadata for the current area/project
+pro fix [path]           # repair metadata and refresh repos
+pro mk area NAME         # create an area
+pro mk project NAME      # create a project in the current area
+pro mk repo [[area:]project:]NAME [--no-git]
+                         # create a repo under the current (or named) project
+pro mk NAME              # auto-detect: inside an area creates a project;
+                         # inside a project (or its repos/ dir) creates a repo
+pro ls [areas|projects|repos]
+pro path QUERY           # print a matching area/project/repo path
+pro index [--refresh]    # rebuild ~/Projects/_system/index.jsonl;
+                         # --refresh also re-scans repos/ on disk into project.json
+pro doctor               # report obvious metadata issues
+pro migrate plan TARGET  # preview migration from ~/Code/<owner>--<project>
+pro migrate apply TARGET # move the old workspace into ~/Projects
+pro move project SRC DST # move project to area/project
+pro move repo SRC DST    # move repo to another project, optionally renamed
+```
+
+For real shell navigation, source the zsh wrapper:
+
+```bash
+source ~/Projects/oss/pro/repos/pro/shell/pro.zsh
+pro cd oss/pro
+pro cd pro
+```
+
+When a project and a repo share a name (the common case), bare `pro cd <name>`
+resolves to the project. Force a scope with a prefix, a flag, or a colon-qualified
+path:
+
+```bash
+pro cd r:pro          # repo named pro
+pro cd p:pro          # project named pro
+pro cd a:oss          # area named oss
+
+pro cd -r pro         # same as r:
+pro cd -p pro
+pro cd -a oss
+
+pro cd oss:pro        # area:project
+pro cd pro:pro        # project:repo
+pro cd oss:pro:pro    # area:project:repo
+```
+
+Tab completion in the zsh wrapper surfaces all forms.
+
+`jq` is required for JSON reads and writes.
+
+## Migration
+
+Migration helpers are dry-run first:
+
+```bash
+pro migrate plan oss--forge
+```
+
+When the plan looks right, apply it:
+
+```bash
+pro migrate apply oss--forge --link
+```
+
+`apply` moves the whole old workspace so dirty working trees and local files are
+preserved exactly. `--link` leaves a compatibility symlink at the old path.
+
+## Moving Things
+
+Move a project between areas or rename it:
+
+```bash
+pro move project oss/pro personal/pro
+```
+
+Move a repo between projects:
+
+```bash
+pro move repo pro personal/pro
+```
+
+Rename while moving with `project:repo`:
+
+```bash
+pro move repo pro personal/pro:project-tool
+```
