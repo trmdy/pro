@@ -131,4 +131,97 @@ PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" index --refresh >/dev/null
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped)" = "$tmp_root/tools/box/repos/dropped"
 
+# ----- pro wt / pro co -----
+
+# Set up a project + primary with an initial commit so worktrees/clones work.
+mkdir -p "$tmp_root/lab/wtdemo/repos/main"
+git -C "$tmp_root/lab/wtdemo/repos/main" init -q -b main
+git -C "$tmp_root/lab/wtdemo/repos/main" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/lab/wtdemo" >/dev/null
+PRO_ROOT="$tmp_root" "$pro_bin" fix  "$tmp_root/lab/wtdemo" >/dev/null
+
+# Use a per-test trash dir so we don't touch the real ~/.Trash.
+trash="$tmp_root/.trash"
+mkdir -p "$trash"
+
+# wt c creates a worktree on a new branch from default.
+# All wt/co commands are relative to the current project/repo context.
+wt_dir=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-x)
+test "$wt_dir" = "$tmp_root/lab/wtdemo/worktrees/main/feat-x"
+test -d "$wt_dir/.git" || test -f "$wt_dir/.git"
+test "$(git -C "$wt_dir" symbolic-ref --short HEAD)" = "feat-x"
+
+# wt s returns the path; bare-name resolves to switch when wt exists.
+test "$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt s feat-x)" = "$wt_dir"
+test "$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt   feat-x)" = "$wt_dir"
+
+# Bare-name on a missing wt creates it.
+new_wt=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt feat-y)
+test "$new_wt" = "$tmp_root/lab/wtdemo/worktrees/main/feat-y"
+test "$(git -C "$new_wt" symbolic-ref --short HEAD)" = "feat-y"
+
+# Listing from inside the project enumerates worktrees across all repos.
+list_out=$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt l)
+printf '%s\n' "$list_out" | grep -q $'main\tfeat-x\t'
+printf '%s\n' "$list_out" | grep -q $'main\tfeat-y\t'
+
+# Listing from inside the primary only shows that repo's worktrees.
+list_repo=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt l)
+printf '%s\n' "$list_repo" | grep -q $'main\tfeat-x\t'
+
+# Listing also works from inside a worktree.
+list_wt=$(cd "$wt_dir" && PRO_ROOT="$tmp_root" "$pro_bin" wt l)
+printf '%s\n' "$list_wt" | grep -q $'main\tfeat-x\t'
+
+# wt c rejects duplicate name.
+! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-x) >/dev/null 2>&1
+
+# wt d with unmerged commits is blocked without --force.
+git -C "$new_wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m work
+! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-y) >/dev/null 2>&1
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-y --force) >/dev/null
+test ! -d "$new_wt"
+ls "$trash" | grep -q "^wt-wtdemo-main-feat-y-"
+
+# Clean wt deletes without --force.
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-x) >/dev/null
+test ! -d "$wt_dir"
+
+# Multi-repo project requires REPO:NAME qualification.
+mkdir -p "$tmp_root/lab/wtdemo/repos/other"
+git -C "$tmp_root/lab/wtdemo/repos/other" init -q -b main
+git -C "$tmp_root/lab/wtdemo/repos/other" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/lab/wtdemo" >/dev/null
+! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-ambiguous) >/dev/null 2>&1
+qual=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c other:feat-q)
+test "$qual" = "$tmp_root/lab/wtdemo/worktrees/other/feat-q"
+
+# In a repo dir, bare name uses that repo even though the project has many.
+in_main=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-here)
+test "$in_main" = "$tmp_root/lab/wtdemo/worktrees/main/feat-here"
+
+# ----- pro co -----
+
+co_dir=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c review)
+test "$co_dir" = "$tmp_root/lab/wtdemo/checkouts/main/review"
+test -d "$co_dir/.git"
+# Independent working tree (not a worktree of primary).
+test ! -f "$co_dir/.git/gitdir"
+
+# bare name switches when checkout exists.
+test "$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co review)"   = "$co_dir"
+test "$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co s review)" = "$co_dir"
+
+# co l includes the new checkout.
+co_list=$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" co l)
+printf '%s\n' "$co_list" | grep -q $'main\treview\t'
+
+# co d trashes by default.
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co d review) >/dev/null
+test ! -d "$co_dir"
+ls "$trash" | grep -q "^co-wtdemo-main-review-"
+
+# co c --from-origin requires an origin remote.
+! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c origin-fail --from-origin) >/dev/null 2>&1
+
 printf 'ok\n'

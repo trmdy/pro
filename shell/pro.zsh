@@ -7,14 +7,38 @@ _pro_bin="${PRO_BIN:-$HOME/Projects/oss/pro/repos/pro/bin/pro}"
 unalias pro 2>/dev/null || true
 
 pro() {
-  if [[ "${1:-}" == "cd" ]]; then
-    shift
-    local dest
-    dest="$("$_pro_bin" path "$@")" || return
-    builtin cd "$dest"
-  else
-    "$_pro_bin" "$@"
-  fi
+  case "${1:-}" in
+    cd)
+      shift
+      local dest
+      dest="$("$_pro_bin" path "$@")" || return
+      builtin cd "$dest"
+      ;;
+    wt|co)
+      local sub="$1"; shift
+      case "${1:-}" in
+        ""|l|list|d|delete|rm|remove|help|-h|--help)
+          "$_pro_bin" "$sub" "$@"
+          ;;
+        c|create|s|switch)
+          local dest
+          dest="$("$_pro_bin" "$sub" "$@")" || return
+          builtin cd "$dest"
+          ;;
+        -*)
+          "$_pro_bin" "$sub" "$@"
+          ;;
+        *)
+          local dest
+          dest="$("$_pro_bin" "$sub" "$@")" || return
+          builtin cd "$dest"
+          ;;
+      esac
+      ;;
+    *)
+      "$_pro_bin" "$@"
+      ;;
+  esac
 }
 
 _pro_completion_index() {
@@ -87,6 +111,8 @@ _pro_completion() {
     'index:rebuild the project index'
     'migrate:plan or apply migration from old ~/Code workspaces'
     'move:move projects between areas or repos between projects'
+    'wt:manage git worktrees beside repos/'
+    'co:manage long-lived clones beside repos/'
     'root:print the project root'
     'version:print pro version'
     'help:show help'
@@ -188,6 +214,40 @@ _pro_completion() {
       elif (( CURRENT == 5 )); then
         cd_targets=("${(@f)$(_pro_completion_queries)}")
         _describe -t pro-targets 'destination' cd_targets
+      fi
+      ;;
+    wt|co)
+      if (( CURRENT == 3 )); then
+        local -a subs
+        subs=(
+          'l:list'
+          'list:list'
+          'c:create'
+          'create:create'
+          's:switch'
+          'switch:switch'
+          'd:delete (trash)'
+          'delete:delete (trash)'
+          'help:show help'
+        )
+        _describe -t pro-slot-subs "${words[2]} subcommand" subs
+      elif (( CURRENT >= 4 )); then
+        case "${words[3]}" in
+          s|switch|d|delete|rm|remove)
+            local slot dirs base targets
+            slot="${words[2]}"
+            case "$slot" in
+              wt) slot=worktrees ;;
+              co) slot=checkouts ;;
+            esac
+            base="${PRO_ROOT:-$HOME/Projects}"
+            targets=()
+            for dir in $base/*/*/$slot/*/*(N/); do
+              targets+=("${dir:t}")
+            done
+            _describe -t pro-slot-targets "$slot" targets
+            ;;
+        esac
       fi
       ;;
     init|fix|doctor)

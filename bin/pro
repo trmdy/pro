@@ -44,6 +44,8 @@ Usage:
   pro migrate apply TARGET Move old workspace into ~/Projects
   pro move project SRC DST Move project to area/project
   pro move repo SRC DST     Move repo to project or project/repo
+  pro wt [sub] [args]      Manage git worktrees beside repos/ (see: pro wt help)
+  pro co [sub] [args]      Manage long-lived clones beside repos/ (see: pro co help)
   pro root                 Print project root
 
 Environment:
@@ -1067,6 +1069,580 @@ cmd_mk_repo() {
   printf '%s\n' "$repo_dir"
 }
 
+repo_context_for() {
+  local target="${1:-$PWD}" root path rel area rest project after slot after2 repo after3 name
+  root=$(root_path)
+  path=$(abspath "$target")
+  case "$path" in
+    "$root") printf 'root\n'; return ;;
+    "$root"/*) ;;
+    *) printf 'other\n'; return ;;
+  esac
+  rel=${path#"$root"/}
+  area=${rel%%/*}
+  is_slug "$area" || { printf 'other\n'; return; }
+  if [ "$area" = "$rel" ]; then
+    printf 'area\t%s\n' "$area"
+    return
+  fi
+  rest=${rel#*/}
+  project=${rest%%/*}
+  is_slug "$project" || { printf 'other\n'; return; }
+  if [ "$project" = "$rest" ]; then
+    printf 'project\t%s\t%s\n' "$area" "$project"
+    return
+  fi
+  after=${rest#*/}
+  slot=${after%%/*}
+  case "$slot" in
+    repos|worktrees|checkouts) ;;
+    *) printf 'project\t%s\t%s\n' "$area" "$project"; return ;;
+  esac
+  if [ "$slot" = "$after" ]; then
+    printf 'project\t%s\t%s\n' "$area" "$project"
+    return
+  fi
+  after2=${after#*/}
+  repo=${after2%%/*}
+  is_slug "$repo" || { printf 'project\t%s\t%s\n' "$area" "$project"; return; }
+  case "$slot" in
+    repos)
+      printf 'primary\t%s\t%s\t%s\n' "$area" "$project" "$repo"
+      return
+      ;;
+    worktrees|checkouts)
+      if [ "$repo" = "$after2" ]; then
+        printf 'project\t%s\t%s\n' "$area" "$project"
+        return
+      fi
+      after3=${after2#*/}
+      name=${after3%%/*}
+      is_slug "$name" || { printf 'project\t%s\t%s\n' "$area" "$project"; return; }
+      case "$slot" in
+        worktrees) printf 'worktree\t%s\t%s\t%s\t%s\n' "$area" "$project" "$repo" "$name" ;;
+        checkouts) printf 'checkout\t%s\t%s\t%s\t%s\n' "$area" "$project" "$repo" "$name" ;;
+      esac
+      ;;
+  esac
+}
+
+default_branch_of() {
+  local repo="$1" branch origin_head
+  origin_head=$(git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)
+  if [ -n "$origin_head" ]; then printf '%s\n' "$origin_head"; return; fi
+  local b
+  for b in main master trunk; do
+    if git -C "$repo" show-ref --verify --quiet "refs/heads/$b"; then
+      printf '%s\n' "$b"; return
+    fi
+  done
+  branch=$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null || true)
+  [ -n "$branch" ] || die "cannot determine default branch for $repo"
+  printf '%s\n' "$branch"
+}
+
+trash_path() {
+  local src="$1" prefix="$2" trash ts dest base
+  trash="${PRO_TRASH_DIR:-$HOME/.Trash}"
+  [ -d "$trash" ] || die "trash dir not found: $trash (use --hard to delete permanently)"
+  ts=$(date +%Y%m%d-%H%M%S)
+  base=$(basename "$src")
+  dest="$trash/${prefix}-${base}-${ts}"
+  mv "$src" "$dest"
+  printf '%s\n' "$dest"
+}
+
+project_repo_count() {
+  local project_dir="$1"
+  jq -r '.repos | length' "$project_dir/project.json" 2>/dev/null
+}
+
+project_repo_names() {
+  local project_dir="$1"
+  jq -r '.repos[].name' "$project_dir/project.json" 2>/dev/null
+}
+
+resolve_slot_target() {
+  # Args: arg (REPO:NAME or NAME)
+  # Output TSV: area\tproject\trepo\tname
+  local arg="$1" repo_part="" name ctx kind area project repo names count
+  case "$arg" in
+    *:*)
+      repo_part=${arg%:*}
+      name=${arg#*:}
+      ;;
+    *)
+      name="$arg"
+      ;;
+  esac
+  [ -n "$name" ] || die "missing name"
+
+  ctx=$(repo_context_for "$PWD")
+  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  case "$kind" in
+    primary|worktree|checkout)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
+      [ -z "$repo_part" ] || repo="$repo_part"
+      ;;
+    project)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      if [ -n "$repo_part" ]; then
+        repo="$repo_part"
+      else
+        names=$(project_repo_names "$(root_path)/$area/$project")
+        count=$(printf '%s\n' "$names" | sed '/^$/d' | wc -l | tr -d ' ')
+        case "$count" in
+          0) die "project '$area/$project' has no repos" ;;
+          1) repo=$(printf '%s\n' "$names" | sed -n '1p') ;;
+          *) printf '%s\n' "$names" >&2
+             die "project '$area/$project' has multiple repos; qualify with REPO:NAME" ;;
+        esac
+      fi
+      ;;
+    *) die "run inside a project or repo" ;;
+  esac
+
+  is_slug "$repo" || die "invalid repo name: $repo"
+  is_slug "$name" || die "invalid name: $name"
+  printf '%s\t%s\t%s\t%s\n' "$area" "$project" "$repo" "$name"
+}
+
+# ---------- pro wt ----------
+
+cmd_wt_help() {
+  cat <<'USAGE'
+pro wt - manage git worktrees beside repos/
+
+Usage:
+  pro wt                       List worktrees in current project/repo (or show help)
+  pro wt l|list                List worktrees
+  pro wt <name>                Switch to <name>; create if it doesn't exist
+  pro wt c|create <name>       Create worktree <name>
+  pro wt s|switch [-c] <name>  Print path to worktree (-c also creates)
+  pro wt d|delete <name>       Move worktree to ~/.Trash and prune
+                                 --force allow unmerged/uncommitted work
+                                 --hard  delete permanently (skip trash)
+
+Inside a multi-repo project, qualify with REPO:NAME.
+USAGE
+}
+
+_wt_dir() {
+  printf '%s/%s/%s/worktrees/%s/%s\n' "$(root_path)" "$1" "$2" "$3" "$4"
+}
+
+cmd_wt_list() {
+  local ctx kind area project repo dir wt
+  ctx=$(repo_context_for "$PWD")
+  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  case "$kind" in
+    primary|worktree|checkout)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
+      _wt_list_repo "$area" "$project" "$repo"
+      ;;
+    project)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      project_repo_names "$(root_path)/$area/$project" | while IFS= read -r repo; do
+        [ -n "$repo" ] || continue
+        _wt_list_repo "$area" "$project" "$repo"
+      done
+      ;;
+    *) die "run inside a project or repo to list worktrees" ;;
+  esac
+}
+
+_wt_list_repo() {
+  local area="$1" project="$2" repo="$3" base dir name branch
+  base="$(root_path)/$area/$project/worktrees/$repo"
+  [ -d "$base" ] || return 0
+  find "$base" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort | while IFS= read -r dir; do
+    name=$(basename "$dir")
+    branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || printf '%s' '(detached)')
+    printf '%s\t%s\t%s\t%s\n' "$repo" "$name" "$branch" "$dir"
+  done
+}
+
+cmd_wt_create() {
+  local arg="" branch=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -b|--branch) branch="$2"; shift 2 ;;
+      --branch=*) branch="${1#*=}"; shift ;;
+      --) shift; break ;;
+      -?*) die "unknown wt create flag: $1" ;;
+      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+    esac
+  done
+  [ -n "$arg" ] || die "usage: pro wt c [REPO:]NAME [-b BRANCH]"
+
+  local target area project repo name primary wt_dir branch_name
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+
+  primary="$(root_path)/$area/$project/repos/$repo"
+  wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
+  [ -d "$primary/.git" ] || [ -f "$primary/.git" ] || die "$primary is not a git repo"
+  [ -e "$wt_dir" ] && die "worktree already exists: $wt_dir"
+  mkdir -p "$(dirname "$wt_dir")"
+
+  branch_name="${branch:-$name}"
+  if git -C "$primary" show-ref --verify --quiet "refs/heads/$branch_name"; then
+    git -C "$primary" worktree add "$wt_dir" "$branch_name" >&2
+  elif git -C "$primary" show-ref --verify --quiet "refs/remotes/origin/$branch_name"; then
+    git -C "$primary" worktree add --track -b "$branch_name" "$wt_dir" "origin/$branch_name" >&2
+  else
+    local base
+    base=$(default_branch_of "$primary")
+    git -C "$primary" worktree add -b "$branch_name" "$wt_dir" "$base" >&2
+  fi
+
+  refresh_project_repos "$area" "$project" >/dev/null
+  build_index --quiet
+  printf '%s\n' "$wt_dir"
+}
+
+cmd_wt_switch() {
+  local create=0 arg=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -c|--create) create=1; shift ;;
+      --) shift; break ;;
+      -?*) die "unknown wt switch flag: $1" ;;
+      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+    esac
+  done
+  [ -n "$arg" ] || die "usage: pro wt s [-c] [REPO:]NAME"
+
+  local target area project repo name wt_dir
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
+
+  if [ ! -d "$wt_dir" ]; then
+    [ "$create" -eq 1 ] || die "worktree not found: $wt_dir (use -c to create)"
+    cmd_wt_create "$arg"
+    return
+  fi
+  printf '%s\n' "$wt_dir"
+}
+
+cmd_wt_smart() {
+  local arg="$1" target area project repo name wt_dir
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
+  if [ -d "$wt_dir" ]; then
+    printf '%s\n' "$wt_dir"
+  else
+    cmd_wt_create "$arg"
+  fi
+}
+
+cmd_wt_delete() {
+  local force=0 hard=0 arg=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1; shift ;;
+      --hard)  hard=1;  shift ;;
+      --) shift; break ;;
+      -?*) die "unknown wt delete flag: $1" ;;
+      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+    esac
+  done
+  [ -n "$arg" ] || die "usage: pro wt d [REPO:]NAME [--force] [--hard]"
+
+  local target area project repo name primary wt_dir branch base ahead trashed
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  primary="$(root_path)/$area/$project/repos/$repo"
+  wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
+  [ -d "$wt_dir" ] || die "worktree not found: $wt_dir"
+
+  if [ "$force" -ne 1 ]; then
+    if ! git -C "$wt_dir" diff --quiet HEAD -- 2>/dev/null; then
+      die "worktree has uncommitted changes (--force to override)"
+    fi
+    if [ -n "$(git -C "$wt_dir" status --porcelain 2>/dev/null)" ]; then
+      die "worktree has untracked or modified files (--force to override)"
+    fi
+    branch=$(git -C "$wt_dir" symbolic-ref --short HEAD 2>/dev/null || true)
+    if [ -n "$branch" ]; then
+      base=$(default_branch_of "$primary")
+      if [ "$branch" != "$base" ] && git -C "$primary" show-ref --verify --quiet "refs/heads/$branch"; then
+        ahead=$(git -C "$primary" rev-list --count "$branch" "^$base" 2>/dev/null || printf '0')
+        [ "$ahead" = "0" ] || die "branch '$branch' has $ahead commit(s) not in '$base' (--force to override)"
+      fi
+    fi
+  fi
+
+  if [ "$hard" -eq 1 ]; then
+    git -C "$primary" worktree remove --force "$wt_dir" >&2 2>/dev/null || rm -rf "$wt_dir"
+  else
+    trashed=$(trash_path "$wt_dir" "wt-${project}-${repo}-${name}")
+    git -C "$primary" worktree prune >&2 || true
+    printf 'trashed: %s\n' "$trashed"
+  fi
+  refresh_project_repos "$area" "$project" >/dev/null
+  build_index --quiet
+}
+
+cmd_wt() {
+  local sub="${1:-}"
+  case "$sub" in
+    help|-h|--help) cmd_wt_help ;;
+    "")
+      local ctx kind
+      ctx=$(repo_context_for "$PWD")
+      kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      case "$kind" in
+        primary|worktree|checkout|project) cmd_wt_list ;;
+        *) cmd_wt_help ;;
+      esac
+      ;;
+    l|list)             shift; cmd_wt_list   "$@" ;;
+    c|create)           shift; cmd_wt_create "$@" ;;
+    s|switch)           shift; cmd_wt_switch "$@" ;;
+    d|delete|rm|remove) shift; cmd_wt_delete "$@" ;;
+    -*) die "unknown wt flag: $sub" ;;
+    *) cmd_wt_smart "$sub" ;;
+  esac
+}
+
+# ---------- pro co ----------
+
+cmd_co_help() {
+  cat <<'USAGE'
+pro co - manage long-lived checkouts (full --local clones) beside repos/
+
+Usage:
+  pro co                       List checkouts in current project/repo (or show help)
+  pro co l|list                List checkouts
+  pro co <name>                Switch to <name>; create if it doesn't exist
+  pro co c|create <name>       Create checkout <name> (git clone --local from primary)
+                                 -b BRANCH       check out BRANCH after cloning
+                                 --from-origin   clone fresh from origin instead
+  pro co s|switch [-c] <name>  Print path to checkout (-c also creates)
+  pro co d|delete <name>       Move checkout to ~/.Trash
+                                 --force allow unmerged/uncommitted work
+                                 --hard  delete permanently (skip trash)
+
+Inside a multi-repo project, qualify with REPO:NAME.
+USAGE
+}
+
+_co_dir() {
+  printf '%s/%s/%s/checkouts/%s/%s\n' "$(root_path)" "$1" "$2" "$3" "$4"
+}
+
+cmd_co_list() {
+  local ctx kind area project repo
+  ctx=$(repo_context_for "$PWD")
+  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  case "$kind" in
+    primary|worktree|checkout)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
+      _co_list_repo "$area" "$project" "$repo"
+      ;;
+    project)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      project_repo_names "$(root_path)/$area/$project" | while IFS= read -r repo; do
+        [ -n "$repo" ] || continue
+        _co_list_repo "$area" "$project" "$repo"
+      done
+      ;;
+    *) die "run inside a project or repo to list checkouts" ;;
+  esac
+}
+
+_co_list_repo() {
+  local area="$1" project="$2" repo="$3" base dir name branch
+  base="$(root_path)/$area/$project/checkouts/$repo"
+  [ -d "$base" ] || return 0
+  find "$base" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort | while IFS= read -r dir; do
+    name=$(basename "$dir")
+    branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || printf '%s' '(detached)')
+    printf '%s\t%s\t%s\t%s\n' "$repo" "$name" "$branch" "$dir"
+  done
+}
+
+cmd_co_create() {
+  local arg="" branch="" from_origin=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -b|--branch) branch="$2"; shift 2 ;;
+      --branch=*) branch="${1#*=}"; shift ;;
+      --from-origin) from_origin=1; shift ;;
+      --) shift; break ;;
+      -?*) die "unknown co create flag: $1" ;;
+      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+    esac
+  done
+  [ -n "$arg" ] || die "usage: pro co c [REPO:]NAME [-b BRANCH] [--from-origin]"
+
+  local target area project repo name primary co_dir source primary_origin
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  primary="$(root_path)/$area/$project/repos/$repo"
+  co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
+
+  [ -d "$primary/.git" ] || [ -f "$primary/.git" ] || die "$primary is not a git repo"
+  [ -e "$co_dir" ] && die "checkout already exists: $co_dir"
+  mkdir -p "$(dirname "$co_dir")"
+
+  if [ "$from_origin" -eq 1 ]; then
+    source=$(git -C "$primary" remote get-url origin 2>/dev/null) || die "primary has no origin remote"
+    git clone "$source" "$co_dir" >&2
+  else
+    git clone --local "$primary" "$co_dir" >&2
+    primary_origin=$(git -C "$primary" remote get-url origin 2>/dev/null || true)
+    if [ -n "$primary_origin" ]; then
+      git -C "$co_dir" remote set-url origin "$primary_origin"
+    fi
+  fi
+
+  if [ -n "$branch" ]; then
+    git -C "$co_dir" checkout "$branch" >&2 || die "branch not found: $branch"
+  fi
+
+  refresh_project_repos "$area" "$project" >/dev/null
+  build_index --quiet
+  printf '%s\n' "$co_dir"
+}
+
+cmd_co_switch() {
+  local create=0 arg=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -c|--create) create=1; shift ;;
+      --) shift; break ;;
+      -?*) die "unknown co switch flag: $1" ;;
+      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+    esac
+  done
+  [ -n "$arg" ] || die "usage: pro co s [-c] [REPO:]NAME"
+
+  local target area project repo name co_dir
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
+  if [ ! -d "$co_dir" ]; then
+    [ "$create" -eq 1 ] || die "checkout not found: $co_dir (use -c to create)"
+    cmd_co_create "$arg"
+    return
+  fi
+  printf '%s\n' "$co_dir"
+}
+
+cmd_co_smart() {
+  local arg="$1" target area project repo name co_dir
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
+  if [ -d "$co_dir" ]; then
+    printf '%s\n' "$co_dir"
+  else
+    cmd_co_create "$arg"
+  fi
+}
+
+cmd_co_delete() {
+  local force=0 hard=0 arg=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1; shift ;;
+      --hard)  hard=1;  shift ;;
+      --) shift; break ;;
+      -?*) die "unknown co delete flag: $1" ;;
+      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+    esac
+  done
+  [ -n "$arg" ] || die "usage: pro co d [REPO:]NAME [--force] [--hard]"
+
+  local target area project repo name co_dir branch base ahead trashed
+  target=$(resolve_slot_target "$arg")
+  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
+  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
+  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
+  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
+  [ -d "$co_dir" ] || die "checkout not found: $co_dir"
+
+  if [ "$force" -ne 1 ]; then
+    if [ -n "$(git -C "$co_dir" status --porcelain 2>/dev/null)" ]; then
+      die "checkout has uncommitted changes (--force to override)"
+    fi
+    branch=$(git -C "$co_dir" symbolic-ref --short HEAD 2>/dev/null || true)
+    if [ -n "$branch" ]; then
+      base=$(default_branch_of "$co_dir")
+      if [ "$branch" != "$base" ]; then
+        ahead=$(git -C "$co_dir" rev-list --count "$branch" "^$base" 2>/dev/null || printf '0')
+        [ "$ahead" = "0" ] || die "branch '$branch' has $ahead commit(s) not in '$base' (--force to override)"
+      fi
+    fi
+  fi
+
+  if [ "$hard" -eq 1 ]; then
+    rm -rf "$co_dir"
+  else
+    trashed=$(trash_path "$co_dir" "co-${project}-${repo}-${name}")
+    printf 'trashed: %s\n' "$trashed"
+  fi
+  refresh_project_repos "$area" "$project" >/dev/null
+  build_index --quiet
+}
+
+cmd_co() {
+  local sub="${1:-}"
+  case "$sub" in
+    help|-h|--help) cmd_co_help ;;
+    "")
+      local ctx kind
+      ctx=$(repo_context_for "$PWD")
+      kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      case "$kind" in
+        primary|worktree|checkout|project) cmd_co_list ;;
+        *) cmd_co_help ;;
+      esac
+      ;;
+    l|list)             shift; cmd_co_list   "$@" ;;
+    c|create)           shift; cmd_co_create "$@" ;;
+    s|switch)           shift; cmd_co_switch "$@" ;;
+    d|delete|rm|remove) shift; cmd_co_delete "$@" ;;
+    -*) die "unknown co flag: $sub" ;;
+    *) cmd_co_smart "$sub" ;;
+  esac
+}
+
 cmd_doctor() {
   local target="${1:-$(root_path)}" root found=0 dir area project
   root=$(root_path)
@@ -1273,6 +1849,8 @@ main() {
     index) cmd_index "$@" ;;
     migrate) cmd_migrate "$@" ;;
     move) cmd_move "$@" ;;
+    wt) cmd_wt "$@" ;;
+    co) cmd_co "$@" ;;
     *) die "unknown command: $cmd" ;;
   esac
 }

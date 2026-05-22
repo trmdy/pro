@@ -107,3 +107,33 @@ Rename while moving with `project:repo`:
 ```bash
 pro move repo pro personal/pro:project-tool
 ```
+
+## Worktrees and Checkouts
+
+Each repo can have lightweight git worktrees (siblings of `repos/<name>/`) and
+long-lived full clones. Both live beside `repos/`:
+
+```text
+oss/pro/
+  repos/pro/             # primary
+  worktrees/pro/feat-x/  # git worktree
+  checkouts/pro/review/  # full --local clone
+```
+
+`pro wt` and `pro co` are context-relative — run them inside a project or
+repo. In a multi-repo project, qualify with `REPO:NAME`.
+
+```bash
+pro wt                 # list worktrees in this project/repo
+pro wt feat-x          # switch (or create + switch if missing)
+pro wt c feat-x        # create
+pro wt s -c feat-x     # switch, creating if needed
+pro wt d feat-x        # trash (--force for unmerged work, --hard to skip trash)
+```
+
+`pro co` mirrors the same surface for full clones. `pro co c <name>` does
+`git clone --local <primary>` so objects are hardlinked. Pass `--from-origin`
+to clone fresh from the remote instead.
+
+When sourcing `shell/pro.zsh`, `pro wt c|s|<name>` and `pro co c|s|<name>` also
+`cd` into the result.
