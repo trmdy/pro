@@ -33,17 +33,11 @@ pro() {
     wt|co)
       local sub="$1"; shift
       case "${1:-}" in
-        ""|l|list|d|delete|rm|remove|help|-h|--help)
-          "$_pro_bin" "$sub" "$@"
-          ;;
         c|create|s|switch|m|merge)
           _pro_run_or_cd "$sub" "$@"
           ;;
-        -*)
-          "$_pro_bin" "$sub" "$@"
-          ;;
         *)
-          _pro_run_or_cd "$sub" "$@"
+          "$_pro_bin" "$sub" "$@"
           ;;
       esac
       ;;

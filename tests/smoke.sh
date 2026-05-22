@@ -159,12 +159,14 @@ test "$wt_dir" = "$tmp_root/lab/wtdemo/worktrees/main/feat-x"
 test -d "$wt_dir/.git" || test -f "$wt_dir/.git"
 test "$(git -C "$wt_dir" symbolic-ref --short HEAD)" = "feat-x"
 
-# wt s returns the path; bare-name resolves to switch when wt exists.
+# wt s returns the path for an existing worktree.
 test "$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt s feat-x)" = "$wt_dir"
-test "$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt   feat-x)" = "$wt_dir"
 
-# Bare-name on a missing wt creates it.
-new_wt=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt feat-y)
+# Bare name is rejected (no accidental create on typo).
+! (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt feat-x) >/dev/null 2>&1
+
+# wt s -c creates if missing.
+new_wt=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt s -c feat-y)
 test "$new_wt" = "$tmp_root/lab/wtdemo/worktrees/main/feat-y"
 test "$(git -C "$new_wt" symbolic-ref --short HEAD)" = "feat-y"
 
@@ -218,9 +220,11 @@ test -d "$co_dir/.git"
 # Independent working tree (not a worktree of primary).
 test ! -f "$co_dir/.git/gitdir"
 
-# bare name switches when checkout exists.
-test "$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co review)"   = "$co_dir"
+# co s returns the path for an existing checkout.
 test "$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co s review)" = "$co_dir"
+
+# Bare name is rejected.
+! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co review) >/dev/null 2>&1
 
 # co l includes the new checkout.
 co_list=$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" co l)
@@ -318,12 +322,6 @@ test "$(sed -n 2p "$probe")" = "exec-c"
 rm -f "$probe"
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s exec-c -x "pwd > $probe")
 test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-c"
-
-# Bare-name smart with -x: create-and-exec for missing wt.
-rm -f "$probe"
-(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" \
-  wt exec-smart -x "pwd > $probe")
-test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-smart"
 
 # co c -x runs CMD in the new checkout.
 rm -f "$probe"

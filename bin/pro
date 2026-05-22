@@ -1260,7 +1260,6 @@ pro wt - manage git worktrees beside repos/
 Usage:
   pro wt                       List worktrees in current project/repo (or show help)
   pro wt l|list                List worktrees
-  pro wt <name>                Switch to <name>; create if it doesn't exist
   pro wt c|create <name>       Create worktree <name>
                                  -b BRANCH        branch to check out (defaults to name)
                                  -x|--execute CMD run CMD in the worktree (replaces shell)
@@ -1396,33 +1395,6 @@ cmd_wt_switch() {
   fi
   branch_name=$(git -C "$wt_dir" symbolic-ref --short HEAD 2>/dev/null || printf '%s' "$name")
   _finalize_target "$wt_dir" "$branch_name" "$exec_cmd"
-}
-
-cmd_wt_smart() {
-  local arg="" exec_cmd=""
-  local -a passthru=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -x|--execute) exec_cmd="$2"; passthru+=("$1" "$2"); shift 2 ;;
-      --execute=*) exec_cmd="${1#*=}"; passthru+=("$1"); shift ;;
-      *) [ -z "$arg" ] && arg="$1" || passthru+=("$1"); shift ;;
-    esac
-  done
-  [ -n "$arg" ] || die "usage: pro wt <name> [-x CMD]"
-
-  local target area project repo name wt_dir branch_name
-  target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
-  wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
-  if [ -d "$wt_dir" ]; then
-    branch_name=$(git -C "$wt_dir" symbolic-ref --short HEAD 2>/dev/null || printf '%s' "$name")
-    _finalize_target "$wt_dir" "$branch_name" "$exec_cmd"
-  else
-    cmd_wt_create "$arg" "${passthru[@]+"${passthru[@]}"}"
-  fi
 }
 
 cmd_wt_delete() {
@@ -1580,8 +1552,7 @@ cmd_wt() {
     s|switch)           shift; cmd_wt_switch "$@" ;;
     d|delete|rm|remove) shift; cmd_wt_delete "$@" ;;
     m|merge)            shift; cmd_wt_merge  "$@" ;;
-    -*) die "unknown wt flag: $sub" ;;
-    *) cmd_wt_smart "$@" ;;
+    *) die "unknown wt subcommand: $sub (try: l|c|s|d|m|help)" ;;
   esac
 }
 
@@ -1594,7 +1565,6 @@ pro co - manage long-lived checkouts (full --local clones) beside repos/
 Usage:
   pro co                       List checkouts in current project/repo (or show help)
   pro co l|list                List checkouts
-  pro co <name>                Switch to <name>; create if it doesn't exist
   pro co c|create <name>       Create checkout <name> (git clone --local from primary)
                                  -b BRANCH        check out BRANCH after cloning
                                  --from-origin    clone fresh from origin instead
@@ -1731,33 +1701,6 @@ cmd_co_switch() {
   _finalize_target "$co_dir" "$branch_name" "$exec_cmd"
 }
 
-cmd_co_smart() {
-  local arg="" exec_cmd=""
-  local -a passthru=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -x|--execute) exec_cmd="$2"; passthru+=("$1" "$2"); shift 2 ;;
-      --execute=*) exec_cmd="${1#*=}"; passthru+=("$1"); shift ;;
-      *) [ -z "$arg" ] && arg="$1" || passthru+=("$1"); shift ;;
-    esac
-  done
-  [ -n "$arg" ] || die "usage: pro co <name> [-x CMD]"
-
-  local target area project repo name co_dir branch_name
-  target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
-  co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
-  if [ -d "$co_dir" ]; then
-    branch_name=$(git -C "$co_dir" symbolic-ref --short HEAD 2>/dev/null || printf '')
-    _finalize_target "$co_dir" "$branch_name" "$exec_cmd"
-  else
-    cmd_co_create "$arg" "${passthru[@]+"${passthru[@]}"}"
-  fi
-}
-
 cmd_co_delete() {
   local force=0 hard=0 arg=""
   while [ $# -gt 0 ]; do
@@ -1821,8 +1764,7 @@ cmd_co() {
     c|create)           shift; cmd_co_create "$@" ;;
     s|switch)           shift; cmd_co_switch "$@" ;;
     d|delete|rm|remove) shift; cmd_co_delete "$@" ;;
-    -*) die "unknown co flag: $sub" ;;
-    *) cmd_co_smart "$@" ;;
+    *) die "unknown co subcommand: $sub (try: l|c|s|d|help)" ;;
   esac
 }
 
