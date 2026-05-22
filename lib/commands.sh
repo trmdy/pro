@@ -1,0 +1,472 @@
+# Subcommand handlers for the non-slot commands.
+# `pro wt` and `pro co` live in wt.sh and co.sh respectively.
+
+cmd_init() {
+  local target="${1:-$PWD}" kind area project project_dir
+  kind=$(context_for "$target" | awk -F '\t' '{print $1}')
+  case "$kind" in
+    root) die "run pro init inside an area or project folder" ;;
+    area)
+      area=$(context_for "$target" | awk -F '\t' '{print $2}')
+      ensure_area "$area"
+      printf '%s\n' "$(root_path)/$area"
+      ;;
+    project)
+      area=$(context_for "$target" | awk -F '\t' '{print $2}')
+      project=$(context_for "$target" | awk -F '\t' '{print $3}')
+      project_dir=$(root_path)/$area/$project
+      ensure_project "$area" "$project"
+      printf '%s\n' "$project_dir"
+      ;;
+  esac
+}
+
+cmd_fix() {
+  local target="${1:-$PWD}" ctx kind area project root area_dir child child_name
+  ctx=$(context_for "$target")
+  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  root=$(root_path)
+  case "$kind" in
+    root)
+      find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r child; do
+        cmd_fix "$child"
+      done
+      ;;
+    area)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      ensure_area "$area"
+      area_dir="$root/$area"
+      find "$area_dir" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r child; do
+        child_name=$(basename "$child")
+        is_slug "$child_name" || continue
+        ensure_project "$area" "$child_name"
+        refresh_project_repos "$area" "$child_name"
+      done
+      printf '%s\n' "$area_dir"
+      ;;
+    project)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      refresh_project_repos "$area" "$project"
+      printf '%s\n' "$root/$area/$project"
+      ;;
+  esac
+}
+
+cmd_index() {
+  local refresh=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -r|--refresh) refresh=1; shift ;;
+      --) shift; break ;;
+      -?*) die "unknown index flag: $1" ;;
+      *)   die "unknown index argument: $1" ;;
+    esac
+  done
+
+  if [ "$refresh" -eq 1 ]; then
+    local root file project_dir project_name area
+    root=$(root_path)
+    find "$root" -mindepth 3 -maxdepth 3 -name project.json \
+      -not -path "$root/_*" -not -path "$root/.*" -print 2>/dev/null \
+      | sort \
+      | while IFS= read -r file; do
+          project_dir=$(dirname "$file")
+          project_name=$(basename "$project_dir")
+          area=$(basename "$(dirname "$project_dir")")
+          if ! ( refresh_project_repos "$area" "$project_name" ); then
+            printf 'pro: skipped %s/%s during refresh\n' "$area" "$project_name" >&2
+          fi
+        done
+  fi
+
+  build_index --force
+}
+
+cmd_ls() {
+  local mode="${1:-projects}" root index pretty=0 dot
+  root=$(root_path)
+  _pro_ls_pretty && pretty=1
+  dot=$'\xc2\xb7'
+
+  case "$mode" in
+    areas)
+      if [ "$pretty" = 1 ]; then
+        local data n_areas n_projects n_repos
+        data=$(_pro_areas_tsv)
+        n_areas=$(printf '%s' "$data" | grep -c '^.' || true)
+        n_projects=$(printf '%s\n' "$data" | awk -F'\t' '{s+=$4} END{print s+0}')
+        n_repos=$(printf '%s\n' "$data" | awk -F'\t' '{s+=$5} END{print s+0}')
+        printf '%s\n' "$data" | _pro_render_table \
+          "AREA,NAME,STATE,PROJECTS,REPOS" \
+          "id,name,state,count,count" \
+          "$n_areas areas $dot $n_projects projects $dot $n_repos repos"
+      else
+        find "$root" -mindepth 2 -maxdepth 2 -name area.json -print | sort | while IFS= read -r file; do
+          jq -r '[.id, .name, (.state // "active")] | @tsv' "$file"
+        done
+      fi
+      ;;
+    projects)
+      build_index --quiet
+      index="$root/_system/index.jsonl"
+      if [ "$pretty" = 1 ]; then
+        local data n_projects n_repos
+        data=$(jq -r '
+          [(.id // ""), (.name // ""), (.state // "active"), (((.repos // []) | length) | tostring)] | @tsv
+        ' "$index")
+        n_projects=$(printf '%s' "$data" | grep -c '^.' || true)
+        n_repos=$(printf '%s\n' "$data" | awk -F'\t' '{s+=$4} END{print s+0}')
+        printf '%s\n' "$data" | _pro_render_table \
+          "PROJECT,NAME,STATE,REPOS" \
+          "id,name,state,count" \
+          "$n_projects projects $dot $n_repos repos"
+      else
+        jq -r '[.id, .name, (.state // "active"), ((.repos // []) | length)] | @tsv' "$index"
+      fi
+      ;;
+    repos)
+      build_index --quiet
+      index="$root/_system/index.jsonl"
+      if [ "$pretty" = 1 ]; then
+        local data n_repos
+        data=$(jq -r --arg home "$HOME" '
+          . as $p
+          | (.repos // [])[]
+          | ($p.path + "/" + .path) as $full
+          | [
+              $p.id,
+              .name,
+              ($full | (if ($home != "") and startswith($home + "/") then "~/" + .[($home | length) + 1:] else . end))
+            ]
+          | @tsv
+        ' "$index")
+        n_repos=$(printf '%s' "$data" | grep -c '^.' || true)
+        printf '%s\n' "$data" | _pro_render_table \
+          "PROJECT,REPO,PATH" \
+          "id,repo,path" \
+          "$n_repos repos"
+      else
+        jq -r '. as $p | (.repos // [])[] | [$p.id, .name, ($p.path + "/" + .path)] | @tsv' "$index"
+      fi
+      ;;
+    *) die "unknown ls mode: $mode" ;;
+  esac
+}
+
+cmd_path() {
+  local scope="" query
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -r|--repo)    scope=repo;    shift ;;
+      -p|--project) scope=project; shift ;;
+      -a|--area)    scope=area;    shift ;;
+      --) shift; break ;;
+      -?*) die "unknown flag: $1" ;;
+      *) break ;;
+    esac
+  done
+
+  query="${1:-}"
+  if [ -z "$query" ]; then
+    [ -z "$scope" ] || die "scope flag requires a query"
+    context_for "$PWD" | awk -F '\t' '{print $NF}'
+    return
+  fi
+
+  case "$query" in
+    r:*) [ -z "$scope" ] || [ "$scope" = repo    ] || die "scope conflict: -$scope and r: prefix"; scope=repo;    query=${query#r:} ;;
+    p:*) [ -z "$scope" ] || [ "$scope" = project ] || die "scope conflict: -$scope and p: prefix"; scope=project; query=${query#p:} ;;
+    a:*) [ -z "$scope" ] || [ "$scope" = area    ] || die "scope conflict: -$scope and a: prefix"; scope=area;    query=${query#a:} ;;
+  esac
+
+  [ -n "$query" ] || die "query is required"
+
+  case "$scope" in
+    area)    resolve_area    "$query" ;;
+    project) resolve_project "$query" ;;
+    repo)    resolve_repo    "$query" ;;
+    "")      resolve_any     "$query" ;;
+  esac
+}
+
+# Bare `pro cd` (no query) goes to $PRO_ROOT; otherwise behaves like `pro path`.
+cmd_cd() {
+  if [ $# -eq 0 ]; then
+    root_path
+    return
+  fi
+  cmd_path "$@"
+}
+
+cmd_mk() {
+  local kind="${1:-}" name ctx ctx_kind area
+  case "$kind" in
+    area)
+      name="${2:-}"
+      [ -n "$name" ] || die "usage: pro mk area <name>"
+      is_slug "$name" || die "invalid area name: $name"
+      ensure_area "$name"
+      printf '%s\n' "$(root_path)/$name"
+      ;;
+    project)
+      name="${2:-}"
+      [ -n "$name" ] || die "usage: pro mk project <name>"
+      ctx=$(context_for "$PWD")
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{if ($1 == "area" || $1 == "project") print $2}')
+      [ -n "$area" ] || die "run inside an area to create a project"
+      ensure_project "$area" "$name"
+      printf '%s\n' "$(root_path)/$area/$name"
+      ;;
+    repo)
+      shift
+      cmd_mk_repo "$@"
+      ;;
+    *)
+      [ -n "$kind" ] || die "usage: pro mk <name> | pro mk area|project|repo <name>"
+      ctx=$(context_for "$PWD")
+      ctx_kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      case "$ctx_kind" in
+        project)
+          cmd_mk_repo "$@"
+          ;;
+        area)
+          area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+          ensure_project "$area" "$kind"
+          printf '%s\n' "$(root_path)/$area/$kind"
+          ;;
+        *)
+          die "run inside an area (to create a project) or a project (to create a repo)"
+          ;;
+      esac
+      ;;
+  esac
+}
+
+cmd_mk_repo() {
+  local arg="" name area project rest project_part record ctx kind init_git=1 repo_dir project_dir
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-git) init_git=0; shift ;;
+      --git)    init_git=1; shift ;;
+      --) shift; break ;;
+      -?*) die "unknown flag: $1" ;;
+      *)
+        [ -z "$arg" ] || die "too many arguments for pro mk repo"
+        arg="$1"; shift
+        ;;
+    esac
+  done
+  [ -n "$arg" ] || die "usage: pro mk repo [[AREA:]PROJECT:]NAME [--no-git]"
+
+  case "$arg" in
+    *:*:*:*) die "too many ':' parts: $arg" ;;
+    *:*:*)
+      area=${arg%%:*}
+      rest=${arg#*:}
+      project=${rest%:*}
+      name=${rest#*:}
+      ;;
+    *:*)
+      project_part=${arg%:*}
+      name=${arg#*:}
+      record=$(project_record_for "$project_part")
+      area=$(printf '%s\n' "$record" | jq -r '.area')
+      project=$(printf '%s\n' "$record" | jq -r '.project')
+      ;;
+    *)
+      name="$arg"
+      ctx=$(context_for "$PWD")
+      kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      [ "$kind" = project ] || die "run inside a project, or use [AREA:]PROJECT:NAME"
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      ;;
+  esac
+
+  is_slug "$name" || die "invalid repo name: $name"
+  is_slug "$area" || die "invalid area name: $area"
+  is_slug "$project" || die "invalid project name: $project"
+
+  ensure_project "$area" "$project"
+  project_dir="$(root_path)/$area/$project"
+  repo_dir="$project_dir/repos/$name"
+  [ -e "$repo_dir" ] && die "repo already exists: $repo_dir"
+  mkdir -p "$project_dir/repos"
+  mkdir "$repo_dir"
+
+  if [ "$init_git" -eq 1 ]; then
+    git -C "$repo_dir" init -q
+  fi
+
+  refresh_project_repos "$area" "$project"
+  build_index --quiet
+
+  printf '%s\n' "$repo_dir"
+}
+
+cmd_doctor() {
+  local target="${1:-$(root_path)}" root found=0 dir area project
+  root=$(root_path)
+  abspath "$target" >/dev/null
+  find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r dir; do
+    area=$(basename "$dir")
+    if [ ! -f "$dir/area.json" ]; then
+      printf 'missing area.json\t%s\n' "$dir"
+      found=1
+    elif ! jq empty "$dir/area.json" >/dev/null 2>&1; then
+      printf 'invalid area.json\t%s\n' "$dir/area.json"
+      found=1
+    fi
+    find "$dir" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r project; do
+      case "$(basename "$project")" in repos) continue ;; esac
+      if [ ! -f "$project/project.json" ]; then
+        printf 'missing project.json\t%s\n' "$project"
+      elif ! jq empty "$project/project.json" >/dev/null 2>&1; then
+        printf 'invalid project.json\t%s\n' "$project/project.json"
+      fi
+    done
+  done
+}
+
+cmd_migrate() {
+  local sub="${1:-plan}"
+  [ $# -gt 0 ] && shift || true
+  case "$sub" in
+    plan|preview|dry-run) cmd_migrate_plan "$@" ;;
+    apply|move) cmd_migrate_apply "$@" ;;
+    *) die "unknown migrate subcommand: $sub" ;;
+  esac
+}
+
+cmd_migrate_plan() {
+  local target="${1:-}"
+  migration_record "$target"
+}
+
+cmd_migrate_apply() {
+  local target="" keep_link=false plan source dest area project legacy parent
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --link|--keep-link) keep_link=true; shift ;;
+      --no-link) keep_link=false; shift ;;
+      --) shift; break ;;
+      -*) die "unknown migrate apply flag: $1" ;;
+      *) target="$1"; shift ;;
+    esac
+  done
+  [ -n "$target" ] || die "usage: pro migrate apply TARGET [--link]"
+
+  plan=$(migration_record "$target")
+  source=$(printf '%s\n' "$plan" | jq -r '.source')
+  dest=$(printf '%s\n' "$plan" | jq -r '.destination')
+  area=$(printf '%s\n' "$plan" | jq -r '.area')
+  project=$(printf '%s\n' "$plan" | jq -r '.project')
+  legacy=$(printf '%s\n' "$plan" | jq -r '.legacy_slug')
+
+  [ -e "$dest" ] && die "destination already exists: $dest"
+  [ -d "$source" ] || die "source no longer exists: $source"
+  parent=$(dirname "$dest")
+  mkdir -p "$parent"
+  ensure_area "$area"
+
+  mv "$source" "$dest"
+  write_migrated_project_json "$dest" "$area" "$project" "$legacy"
+  refresh_project_repos "$area" "$project"
+  build_index --quiet
+
+  if [ "$keep_link" = true ]; then
+    ln -s "$dest" "$source"
+  fi
+
+  jq -n --arg source "$source" --arg dest "$dest" --arg id "$area/$project" --argjson linked "$keep_link" '{
+    migrated: true,
+    id: $id,
+    source: $source,
+    destination: $dest,
+    compatibility_link: $linked
+  }'
+}
+
+cmd_move() {
+  local sub="${1:-}"
+  [ $# -gt 0 ] && shift || true
+  case "$sub" in
+    project) cmd_move_project "$@" ;;
+    repo) cmd_move_repo "$@" ;;
+    *) die "usage: pro move project SRC DST | pro move repo SRC DST" ;;
+  esac
+}
+
+cmd_move_project() {
+  local src="${1:-}" dest="${2:-}" record src_path old_area old_project parsed new_area new_project new_path old_id tmp
+  [ -n "$src" ] && [ -n "$dest" ] || die "usage: pro move project SRC DST"
+  record=$(project_record_for "$src")
+  src_path=$(printf '%s\n' "$record" | jq -r '.path')
+  old_area=$(printf '%s\n' "$record" | jq -r '.area')
+  old_project=$(printf '%s\n' "$record" | jq -r '.project')
+  old_id=$(printf '%s\n' "$record" | jq -r '.id')
+  parsed=$(parse_project_dest "$dest" "$old_area")
+  new_area=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $1}')
+  new_project=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $2}')
+  new_path="$(root_path)/$new_area/$new_project"
+
+  [ "$src_path" != "$new_path" ] || die "source and destination are the same"
+  [ -e "$new_path" ] && die "destination already exists: $new_path"
+  ensure_area "$new_area"
+  mkdir -p "$(dirname "$new_path")"
+  mv "$src_path" "$new_path"
+
+  tmp=$(tmpfile)
+  jq --arg id "$new_area/$new_project" --arg area "$new_area" --arg project "$new_project" --arg old "$old_id" '
+    .id = $id
+    | .area = $area
+    | .project = $project
+    | .legacy_ids = (((.legacy_ids // []) + [$old]) | unique)
+  ' "$new_path/project.json" >"$tmp"
+  mv "$tmp" "$new_path/project.json"
+  refresh_project_repos "$new_area" "$new_project"
+  build_index --quiet
+
+  jq -n --arg from "$src_path" --arg to "$new_path" --arg id "$new_area/$new_project" '{
+    moved: true,
+    type: "project",
+    id: $id,
+    from: $from,
+    to: $to
+  }'
+}
+
+cmd_move_repo() {
+  local src="${1:-}" dest="${2:-}" record src_path src_area src_project src_name parsed dest_project_path dest_name dest_area dest_project dest_path
+  [ -n "$src" ] && [ -n "$dest" ] || die "usage: pro move repo SRC DST"
+  record=$(repo_record_for "$src")
+  src_path=$(printf '%s\n' "$record" | jq -r '.path')
+  src_area=$(printf '%s\n' "$record" | jq -r '.area')
+  src_project=$(printf '%s\n' "$record" | jq -r '.project')
+  src_name=$(printf '%s\n' "$record" | jq -r '.name')
+  parsed=$(parse_repo_dest "$dest" "$src_name")
+  dest_project_path=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $1}')
+  dest_name=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $2}')
+  dest_area=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $3}')
+  dest_project=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $4}')
+  dest_path="$dest_project_path/repos/$dest_name"
+
+  [ "$src_path" != "$dest_path" ] || die "source and destination are the same"
+  [ -e "$dest_path" ] && die "destination repo already exists: $dest_path"
+  mkdir -p "$dest_project_path/repos"
+  mv "$src_path" "$dest_path"
+  refresh_project_repos "$src_area" "$src_project"
+  refresh_project_repos "$dest_area" "$dest_project"
+  build_index --quiet
+
+  jq -n --arg from "$src_path" --arg to "$dest_path" --arg repo "$dest_name" --arg project "$dest_area/$dest_project" '{
+    moved: true,
+    type: "repo",
+    repo: $repo,
+    project: $project,
+    from: $from,
+    to: $to
+  }'
+}
