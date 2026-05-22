@@ -34,8 +34,8 @@ Usage:
                            or colon-qualified form (area:project,
                            project:repo, area:project:repo).
   pro cd   [-a|-p|-r] [query]
-                           Same resolution as `pro path`; source shell/pro.zsh
-                           for real cd.
+                           Same resolution as `pro path`; with no query, goes
+                           to $PRO_ROOT. Source shell/pro.zsh for real cd.
   pro doctor [path]        Report obvious metadata issues
   pro index [--refresh]    Rebuild $PRO_ROOT/_system/index.jsonl. With
                            --refresh, also re-scan each project's repos/
@@ -1826,6 +1826,14 @@ cmd_co() {
   esac
 }
 
+cmd_cd() {
+  if [ $# -eq 0 ]; then
+    root_path
+    return
+  fi
+  cmd_path "$@"
+}
+
 cmd_doctor() {
   local target="${1:-$(root_path)}" root found=0 dir area project
   root=$(root_path)
@@ -2027,7 +2035,7 @@ main() {
     mk) cmd_mk "$@" ;;
     ls) cmd_ls "$@" ;;
     path) cmd_path "$@" ;;
-    cd) cmd_path "$@" ;;
+    cd) cmd_cd "$@" ;;
     doctor) cmd_doctor "$@" ;;
     index) cmd_index "$@" ;;
     migrate) cmd_migrate "$@" ;;

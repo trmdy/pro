@@ -120,6 +120,12 @@ test -f "$tmp_root/tools/auto-project/project.json"
 test -d "$tmp_root/tools/box/repos/auto-bare"
 test ! -d "$tmp_root/tools/box/repos/auto-bare/.git"
 
+# pro cd with no arguments resolves to $PRO_ROOT, even from outside it.
+test "$(PRO_ROOT="$tmp_root" "$pro_bin" cd)" = "$tmp_root"
+test "$(cd / && PRO_ROOT="$tmp_root" "$pro_bin" cd)" = "$tmp_root"
+# pro cd with a query still resolves through the index.
+test "$(PRO_ROOT="$tmp_root" "$pro_bin" cd oss/pro)" = "$tmp_root/oss/pro"
+
 # pro mk repo refuses to clobber existing repos.
 ! PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh" >/dev/null 2>&1
 

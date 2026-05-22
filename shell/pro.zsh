@@ -27,7 +27,7 @@ pro() {
     cd)
       shift
       local dest
-      dest="$("$_pro_bin" path "$@")" || return
+      dest="$("$_pro_bin" cd "$@")" || return
       builtin cd "$dest"
       ;;
     wt|co)
