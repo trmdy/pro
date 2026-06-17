@@ -162,6 +162,10 @@ test "$(git -C "$wt_dir" symbolic-ref --short HEAD)" = "feat-x"
 # wt s returns the path for an existing worktree.
 test "$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt s feat-x)" = "$wt_dir"
 
+# back returns the canonical primary repo from inside a worktree.
+test "$(cd "$wt_dir" && PRO_ROOT="$tmp_root" "$pro_bin" back)" = "$tmp_root/lab/wtdemo/repos/main"
+test "$(cd "$wt_dir" && PRO_ROOT="$tmp_root" "$pro_bin" wt back)" = "$tmp_root/lab/wtdemo/repos/main"
+
 # Bare name is rejected (no accidental create on typo).
 ! (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt feat-x) >/dev/null 2>&1
 
@@ -222,6 +226,10 @@ test ! -f "$co_dir/.git/gitdir"
 
 # co s returns the path for an existing checkout.
 test "$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co s review)" = "$co_dir"
+
+# back returns the canonical primary repo from inside a checkout.
+test "$(cd "$co_dir" && PRO_ROOT="$tmp_root" "$pro_bin" back)" = "$tmp_root/lab/wtdemo/repos/main"
+test "$(cd "$co_dir" && PRO_ROOT="$tmp_root" "$pro_bin" co back)" = "$tmp_root/lab/wtdemo/repos/main"
 
 # Bare name is rejected.
 ! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co review) >/dev/null 2>&1

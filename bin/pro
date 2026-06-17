@@ -36,6 +36,8 @@ unset _pro_script _pro_script_dir
 . "$PRO_LIB_DIR/wt.sh"
 # shellcheck source=../lib/co.sh
 . "$PRO_LIB_DIR/co.sh"
+# shellcheck source=../lib/tmp.sh
+. "$PRO_LIB_DIR/tmp.sh"
 # shellcheck source=../lib/commands.sh
 . "$PRO_LIB_DIR/commands.sh"
 
@@ -62,23 +64,28 @@ Usage:
   pro cd   [-a|-p|-r] [query]
                            Same resolution as `pro path`; with no query, goes
                            to $PRO_ROOT. Source shell/pro.zsh for real cd.
+  pro back                 Print current repo's canonical primary path
   pro doctor [path]        Report obvious metadata issues
   pro index [--refresh]    Rebuild $PRO_ROOT/_system/index.jsonl. With
                            --refresh, also re-scan each project's repos/
                            dir into project.json before indexing.
   pro migrate plan TARGET  Preview migration from old ~/Code workspace
   pro migrate apply TARGET Move old workspace into ~/Projects
-  pro move project SRC DST Move project to area/project
+  pro move project SRC DST Move project to area/project (alias: mv)
   pro move repo SRC DST     Move repo to project or project/repo
   pro wt [sub] [args]      Manage git worktrees beside repos/ (see: pro wt help)
                              subs: l c s d m M (merge-all)
   pro co [sub] [args]      Manage long-lived clones beside repos/ (see: pro co help)
                              subs: l c s d y (sync) Y (sync-all)
+  pro tmp [name]           Make/enter a scratch dir under $PRO_ROOT/_tmp and cd
+                             into it; bare = timestamped, <name> = stable.
+                             (see: pro tmp help). subs: ls clean
   pro root                 Print project root
 
 Environment:
   PRO_ROOT                 Defaults to ~/Projects
   PRO_CODE_ROOT            Defaults to ~/Code
+  PRO_TMP_DIR              Defaults to $PRO_ROOT/_tmp
 USAGE
 }
 
@@ -95,12 +102,14 @@ main() {
     ls) cmd_ls "$@" ;;
     path) cmd_path "$@" ;;
     cd) cmd_cd "$@" ;;
+    back) cmd_back "$@" ;;
     doctor) cmd_doctor "$@" ;;
     index) cmd_index "$@" ;;
     migrate) cmd_migrate "$@" ;;
-    move) cmd_move "$@" ;;
+    move|mv) cmd_move "$@" ;;
     wt) cmd_wt "$@" ;;
     co) cmd_co "$@" ;;
+    tmp) cmd_tmp "$@" ;;
     *) die "unknown command: $cmd" ;;
   esac
 }

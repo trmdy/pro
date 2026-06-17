@@ -128,6 +128,7 @@ pro wt                 # list worktrees in this project/repo
 pro wt c feat-x        # create
 pro wt s feat-x        # switch (errors if missing; -c to create)
 pro wt s -c feat-x     # switch, creating if needed
+pro wt back            # return to repos/<repo>
 pro wt d feat-x        # trash + delete branch if merged
                        #   --force          uncommitted/unmerged work
                        #   --hard           skip trash, delete permanently
@@ -151,8 +152,30 @@ pro wt s feat-x -x 'tmux new -s {{branch}}'
 
 `pro co` mirrors the same surface for full clones. `pro co c <name>` does
 `git clone --local <primary>` so objects are hardlinked. Pass `--from-origin`
-to clone fresh from the remote instead. `-x` works on `co c|s` too.
+to clone fresh from the remote instead. `pro co back` returns to `repos/<repo>`.
+`-x` works on `co c|s` too.
 
-When sourcing `shell/pro.zsh`, `pro wt c|s|m` and `pro co c|s` cd into the
-result; with `-x` the shell skips the cd and the command runs in the target
-(replacing the wt process).
+`pro back` is the generic form; it returns to the canonical primary repo from
+a primary repo, worktree, or checkout.
+
+When sourcing `shell/pro.zsh`, `pro back`, `pro wt c|s|m|back`, and
+`pro co c|s|back` cd into the result; with `-x` the shell skips the cd and the
+command runs in the target (replacing the wt process).
+
+## Scratch directories
+
+`pro tmp` makes a throwaway directory under `$PRO_ROOT/_tmp` (override with
+`$PRO_TMP_DIR`) and, when `shell/pro.zsh` is sourced, cd's straight into it.
+
+```sh
+pro tmp                 # _tmp/<timestamp>, cd into it
+pro tmp scratch         # _tmp/scratch (stable), cd in; re-run returns the same dir
+pro tmp ls              # list scratch dirs, newest first
+pro tmp clean           # trash dirs older than 7 days
+pro tmp clean --days 1  # ...older than 1 day
+pro tmp clean --all     # trash every scratch dir
+pro tmp clean --hard    # skip ~/.Trash, delete permanently
+```
+
+The `_tmp` base uses the reserved `_` prefix, so scratch dirs never show up as
+areas in `pro ls`, `pro cd`, or the index.

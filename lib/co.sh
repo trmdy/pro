@@ -15,6 +15,7 @@ Usage:
   pro co s|switch [-c] <name>  Print path to checkout
                                  -c               create if missing
                                  -x|--execute CMD run CMD in the checkout
+  pro co b|back                Print path to canonical primary repo
   pro co d|delete <name>       Move checkout to ~/.Trash
                                  --force allow unmerged/uncommitted work
                                  --hard  delete permanently (skip trash)
@@ -355,11 +356,12 @@ cmd_co() {
       esac
       ;;
     l|list)             shift; cmd_co_list     "$@" ;;
+    b|back)             shift; cmd_back        "$@" ;;
     c|create)           shift; cmd_co_create   "$@" ;;
     s|switch)           shift; cmd_co_switch   "$@" ;;
     d|delete|rm|remove) shift; cmd_co_delete   "$@" ;;
     y|sync)             shift; cmd_co_sync     "$@" ;;
     Y|sync-all)         shift; cmd_co_sync_all "$@" ;;
-    *) die "unknown co subcommand: $sub (try: l|c|s|d|y|Y|help)" ;;
+    *) die "unknown co subcommand: $sub (try: l|b|c|s|d|y|Y|help)" ;;
   esac
 }

@@ -200,6 +200,11 @@ cmd_cd() {
   cmd_path "$@"
 }
 
+cmd_back() {
+  [ $# -eq 0 ] || die "usage: pro back"
+  current_primary_repo_path
+}
+
 cmd_mk() {
   local kind="${1:-}" name ctx ctx_kind area
   case "$kind" in

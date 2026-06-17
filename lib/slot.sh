@@ -50,6 +50,22 @@ resolve_slot_target() {
   printf '%s\t%s\t%s\t%s\n' "$area" "$project" "$repo" "$name"
 }
 
+# Print the canonical primary repo path for the current repo context.
+current_primary_repo_path() {
+  local ctx kind area project repo
+  ctx=$(repo_context_for "$PWD")
+  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  case "$kind" in
+    primary|worktree|checkout)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
+      printf '%s/%s/%s/repos/%s\n' "$(root_path)" "$area" "$project" "$repo"
+      ;;
+    *) die "run inside a primary repo, worktree, or checkout" ;;
+  esac
+}
+
 # Print DIR to stdout, OR exec a command in DIR with template expansion.
 # Templates: {{branch}}, {{worktree_path}}, {{path}}.
 # When exec_cmd is non-empty, replaces this process (never returns).

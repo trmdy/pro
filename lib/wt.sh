@@ -14,6 +14,7 @@ Usage:
   pro wt s|switch [-c] <name>  Print path to worktree
                                  -c               create if missing
                                  -x|--execute CMD run CMD in the worktree
+  pro wt b|back                Print path to canonical primary repo
   pro wt d|delete <name>       Move worktree to ~/.Trash, prune, delete branch if merged
                                  --force              uncommitted/unmerged work
                                  --hard               skip trash, delete permanently
@@ -512,11 +513,12 @@ cmd_wt() {
       esac
       ;;
     l|list)             shift; cmd_wt_list      "$@" ;;
+    b|back)             shift; cmd_back         "$@" ;;
     c|create)           shift; cmd_wt_create    "$@" ;;
     s|switch)           shift; cmd_wt_switch    "$@" ;;
     d|delete|rm|remove) shift; cmd_wt_delete    "$@" ;;
     m|merge)            shift; cmd_wt_merge     "$@" ;;
     M|merge-all)        shift; cmd_wt_merge_all "$@" ;;
-    *) die "unknown wt subcommand: $sub (try: l|c|s|d|m|M|help)" ;;
+    *) die "unknown wt subcommand: $sub (try: l|b|c|s|d|m|M|help)" ;;
   esac
 }

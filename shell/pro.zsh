@@ -30,14 +30,33 @@ pro() {
       dest="$("$_pro_bin" cd "$@")" || return
       builtin cd "$dest"
       ;;
+    back)
+      shift
+      local dest
+      dest="$("$_pro_bin" back "$@")" || return
+      builtin cd "$dest"
+      ;;
     wt|co)
       local sub="$1"; shift
       case "${1:-}" in
-        c|create|s|switch|m|merge)
+        b|back|c|create|s|switch|m|merge)
           _pro_run_or_cd "$sub" "$@"
           ;;
         *)
           "$_pro_bin" "$sub" "$@"
+          ;;
+      esac
+      ;;
+    tmp)
+      shift
+      case "${1:-}" in
+        l|ls|list|d|clean|rm|remove|help|-h|--help)
+          "$_pro_bin" tmp "$@"
+          ;;
+        *)
+          local dest
+          dest="$("$_pro_bin" tmp "$@")" || return
+          [[ -n "$dest" ]] && builtin cd "$dest"
           ;;
       esac
       ;;
@@ -94,6 +113,15 @@ _pro_completion_queries() {
   { _pro_areas; _pro_projects; _pro_repos; } | awk 'NF && !seen[$0]++'
 }
 
+_pro_complete_targets() {
+  local tag="$1" label="$2" expl
+  shift 2
+  local -a targets
+  targets=("$@")
+  (( ${#targets[@]} )) || return
+  _wanted "$tag" expl "$label" compadd "$expl[@]" -a targets
+}
+
 _pro_legacy_workspace_queries() {
   local code_root
   code_root="${PRO_CODE_ROOT:-$HOME/Code}"
@@ -113,12 +141,14 @@ _pro_completion() {
     'ls:list areas, projects, or repos'
     'path:print a matching area/project/repo path'
     'cd:change directory to an area, project, or repo'
+    'back:go to the current repo canonical primary checkout'
     'doctor:report obvious metadata issues'
     'index:rebuild the project index'
     'migrate:plan or apply migration from old ~/Code workspaces'
     'move:move projects between areas or repos between projects'
     'wt:manage git worktrees beside repos/'
     'co:manage long-lived clones beside repos/'
+    'tmp:quickly create throwaway scratch directories'
     'root:print the project root'
     'version:print pro version'
     'help:show help'
@@ -148,6 +178,7 @@ _pro_completion() {
       esac
 
       local -a pieces
+      local piece
       case "$scope" in
         area)    pieces=("${(@f)$(_pro_areas)}") ;;
         project) pieces=("${(@f)$(_pro_projects)}") ;;
@@ -157,9 +188,21 @@ _pro_completion() {
 
       cd_targets=()
       case "${words[CURRENT]}" in
-        r:*) cd_targets=("r:${^pieces}") ;;
-        p:*) cd_targets=("p:${^pieces}") ;;
-        a:*) cd_targets=("a:${^pieces}") ;;
+        r:*)
+          for piece in "${pieces[@]}"; do
+            cd_targets+=("r:$piece")
+          done
+          ;;
+        p:*)
+          for piece in "${pieces[@]}"; do
+            cd_targets+=("p:$piece")
+          done
+          ;;
+        a:*)
+          for piece in "${pieces[@]}"; do
+            cd_targets+=("a:$piece")
+          done
+          ;;
         *)   cd_targets=("${pieces[@]}") ;;
       esac
 
@@ -177,7 +220,7 @@ _pro_completion() {
         _describe -t pro-scope-flags 'scope' flag_targets
       fi
 
-      _describe -t pro-targets 'pro target' cd_targets
+      _pro_complete_targets pro-targets 'pro target' "${cd_targets[@]}"
       ;;
     ls)
       _values 'list mode' areas projects repos
@@ -186,10 +229,14 @@ _pro_completion() {
       if (( CURRENT == 3 )); then
         _values 'kind or project name' area project repo
       elif (( CURRENT >= 4 )) && [[ "${words[3]}" == repo ]]; then
-        local -a repo_targets
-        repo_targets=("${(@f)$(_pro_projects)}")
-        repo_targets=("${^repo_targets}:")
-        _describe -t pro-repo-targets 'project:name' repo_targets
+        local -a projects repo_targets
+        local project_target
+        projects=("${(@f)$(_pro_projects)}")
+        repo_targets=()
+        for project_target in "${projects[@]}"; do
+          repo_targets+=("$project_target:")
+        done
+        _pro_complete_targets pro-repo-targets 'project:name' "${repo_targets[@]}"
       fi
       ;;
     index)
@@ -200,7 +247,7 @@ _pro_completion() {
         _values 'migrate command' plan apply
       elif (( CURRENT == 4 )); then
         cd_targets=("${(@f)$(_pro_legacy_workspace_queries)}")
-        _describe -t legacy-workspaces 'legacy workspace' cd_targets
+        _pro_complete_targets legacy-workspaces 'legacy workspace' "${cd_targets[@]}"
       fi
       ;;
     move)
@@ -210,16 +257,16 @@ _pro_completion() {
         case "$words[3]" in
           project)
             cd_targets=("${(@f)$(_pro_completion_queries)}")
-            _describe -t pro-projects 'project' cd_targets
+            _pro_complete_targets pro-projects 'project' "${cd_targets[@]}"
             ;;
           repo)
             cd_targets=("${(@f)$(_pro_completion_queries)}")
-            _describe -t pro-repos 'repo' cd_targets
+            _pro_complete_targets pro-repos 'repo' "${cd_targets[@]}"
             ;;
         esac
       elif (( CURRENT == 5 )); then
         cd_targets=("${(@f)$(_pro_completion_queries)}")
-        _describe -t pro-targets 'destination' cd_targets
+        _pro_complete_targets pro-targets 'destination' "${cd_targets[@]}"
       fi
       ;;
     wt|co)
@@ -228,6 +275,8 @@ _pro_completion() {
         subs=(
           'l:list'
           'list:list'
+          'b:back to canonical primary repo'
+          'back:back to canonical primary repo'
           'c:create'
           'create:create'
           's:switch'
@@ -269,9 +318,25 @@ _pro_completion() {
             for dir in $base/*/*/$slot/*/*(N/); do
               targets+=("${dir:t}")
             done
-            _describe -t pro-slot-targets "$slot" targets
+            _pro_complete_targets pro-slot-targets "$slot" "${targets[@]}"
             ;;
         esac
+      fi
+      ;;
+    tmp)
+      if (( CURRENT == 3 )); then
+        local -a subs
+        subs=(
+          'ls:list tmp dirs, newest first'
+          'clean:remove old tmp dirs (default older than 7 days)'
+          'help:show help'
+        )
+        _describe -t pro-tmp-subs 'tmp subcommand' subs
+      elif (( CURRENT >= 4 )) && [[ "${words[3]}" == (d|clean|rm|remove) ]]; then
+        _values 'clean flag' \
+          '--days[age threshold in days]' \
+          '--all[remove every tmp dir]' \
+          '--hard[skip trash, delete permanently]'
       fi
       ;;
     init|fix|doctor)
