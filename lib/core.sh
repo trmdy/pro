@@ -13,6 +13,12 @@ tmpfile() {
   mktemp "${TMPDIR:-/tmp}/pro.XXXXXX"
 }
 
+shell_quote() {
+  printf "'"
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+  printf "'"
+}
+
 abspath() {
   local target="${1:-$PWD}"
   if [ -d "$target" ]; then

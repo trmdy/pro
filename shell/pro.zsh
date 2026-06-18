@@ -114,9 +114,9 @@ _pro_completion_queries() {
 }
 
 _pro_complete_targets() {
-  local tag="$1" label="$2" expl
+  local tag="$1" label="$2"
   shift 2
-  local -a targets
+  local -a targets expl
   targets=("$@")
   (( ${#targets[@]} )) || return
   _wanted "$tag" expl "$label" compadd "$expl[@]" -a targets
@@ -149,6 +149,8 @@ _pro_completion() {
     'wt:manage git worktrees beside repos/'
     'co:manage long-lived clones beside repos/'
     'tmp:quickly create throwaway scratch directories'
+    'sync:git-first sync current repo to an ssh host'
+    'build:build current repo locally, or on an ssh host after sync'
     'root:print the project root'
     'version:print pro version'
     'help:show help'
@@ -337,6 +339,11 @@ _pro_completion() {
           '--days[age threshold in days]' \
           '--all[remove every tmp dir]' \
           '--hard[skip trash, delete permanently]'
+      fi
+      ;;
+    sync|build)
+      if (( CURRENT >= 4 )); then
+        _files -/
       fi
       ;;
     init|fix|doctor)

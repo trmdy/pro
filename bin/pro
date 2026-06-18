@@ -38,6 +38,10 @@ unset _pro_script _pro_script_dir
 . "$PRO_LIB_DIR/co.sh"
 # shellcheck source=../lib/tmp.sh
 . "$PRO_LIB_DIR/tmp.sh"
+# shellcheck source=../lib/sync.sh
+. "$PRO_LIB_DIR/sync.sh"
+# shellcheck source=../lib/build.sh
+. "$PRO_LIB_DIR/build.sh"
 # shellcheck source=../lib/commands.sh
 . "$PRO_LIB_DIR/commands.sh"
 
@@ -80,6 +84,10 @@ Usage:
   pro tmp [name]           Make/enter a scratch dir under $PRO_ROOT/_tmp and cd
                              into it; bare = timestamped, <name> = stable.
                              (see: pro tmp help). subs: ls clean
+  pro sync HOST [ROOT]     Git-first sync of current repo/branch to HOST over ssh.
+                           Refuses dirty local or remote working trees.
+  pro build [HOST [ROOT]]  Build the current git repo. With HOST, sync first,
+                           then build the matching repo on that ssh host.
   pro root                 Print project root
 
 Environment:
@@ -110,6 +118,8 @@ main() {
     wt) cmd_wt "$@" ;;
     co) cmd_co "$@" ;;
     tmp) cmd_tmp "$@" ;;
+    sync) cmd_sync "$@" ;;
+    build) cmd_build "$@" ;;
     *) die "unknown command: $cmd" ;;
   esac
 }

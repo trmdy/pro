@@ -39,6 +39,8 @@ pro migrate plan TARGET  # preview migration from ~/Code/<owner>--<project>
 pro migrate apply TARGET # move the old workspace into ~/Projects
 pro move project SRC DST # move project to area/project
 pro move repo SRC DST    # move repo to another project, optionally renamed
+pro sync HOST [ROOT]     # git-first sync current repo/branch to HOST over ssh
+pro build [HOST [ROOT]]  # build locally, or sync + build on HOST
 ```
 
 For real shell navigation, source the zsh wrapper:
@@ -161,6 +163,32 @@ a primary repo, worktree, or checkout.
 When sourcing `shell/pro.zsh`, `pro back`, `pro wt c|s|m|back`, and
 `pro co c|s|back` cd into the result; with `-x` the shell skips the cd and the
 command runs in the target (replacing the wt process).
+
+## Sync and Build
+
+`pro sync` copies the current repo branch to another machine over SSH using a
+git bundle. It refuses dirty local trees, detached HEADs, dirty remote trees, and
+non-fast-forward remote branches.
+
+```bash
+pro sync mac-mini
+pro sync mac-mini ~/Projects
+pro sync mac-mini:/Volumes/Work/Projects
+```
+
+The remote path mirrors the local pro layout:
+`ROOT/<area>/<project>/repos/<repo>`. If `ROOT` is omitted, it defaults to
+`$PRO_REMOTE_ROOT`, then `~/Projects` when your local `$PRO_ROOT` is under
+`$HOME`.
+
+`pro build` runs a detected build command in the current git repo. It recognizes
+common repo layouts such as `build.sh`, package.json build scripts, Just,
+Make, Cargo, Go, Python packages, Maven, Gradle, CMake, Swift, and Nix.
+
+```bash
+pro build              # build the current local git repo
+pro build mac-mini     # sync current branch, then build it on mac-mini
+```
 
 ## Scratch directories
 

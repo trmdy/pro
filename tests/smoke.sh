@@ -126,6 +126,149 @@ test "$(cd / && PRO_ROOT="$tmp_root" "$pro_bin" cd)" = "$tmp_root"
 # pro cd with a query still resolves through the index.
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" cd oss/pro)" = "$tmp_root/oss/pro"
 
+if command -v zsh >/dev/null 2>&1; then
+  PRO_ROOT="$tmp_root" PRO_BIN="$pro_bin" PRO_SHELL="$repo_root/shell/pro.zsh" zsh -fc '
+    set -e
+    source "$PRO_SHELL"
+
+    _describe() { return 0 }
+    _values() { return 0 }
+    _files() { return 0 }
+
+    _wanted() {
+      local tag="$1" explvar="$2" label="$3" cmd="$4"
+      shift 4
+      set -A "$explvar" -J "$tag"
+      "$cmd" "${(@P)explvar}" "$@"
+    }
+
+    compadd() {
+      local arr
+      while (( $# )); do
+        case "$1" in
+          -a)
+            shift
+            arr="$1"
+            added+=("${(@P)arr}")
+            ;;
+          -J|-V|-X|-d|-o)
+            shift
+            ;;
+          "")
+            print -u2 "empty compadd argument before candidates"
+            return 42
+            ;;
+          --|-*)
+            ;;
+          *)
+            added+=("$1")
+            ;;
+        esac
+        shift
+      done
+    }
+
+    _assert_added() {
+      local value="$1" item
+      for item in "${added[@]}"; do
+        [[ "$item" == "$value" ]] && return 0
+      done
+      print -u2 "missing completion: $value"
+      print -u2 "got: ${(@j: :)added}"
+      exit 1
+    }
+
+    typeset -ga added
+
+    words=(pro cd "")
+    CURRENT=3
+    added=()
+    _pro_completion
+    _assert_added oss/pro
+    _assert_added pro
+    _assert_added r:
+    _assert_added p:
+    _assert_added a:
+
+    words=(pro cd "r:")
+    CURRENT=3
+    added=()
+    _pro_completion
+    _assert_added r:pro
+  '
+fi
+
+# pro build detects a local repo build recipe.
+standalone_build="$tmp_root/standalone-build"
+mkdir -p "$standalone_build"
+git -C "$standalone_build" init -q -b main
+cat >"$standalone_build/Makefile" <<'MAKE'
+build:
+	printf built > built.txt
+MAKE
+(cd "$standalone_build" && "$pro_bin" build >/dev/null)
+test "$(cat "$standalone_build/built.txt")" = "built"
+! (cd "$tmp_root" && "$pro_bin" build) >/dev/null 2>&1
+
+# pro sync uses ssh/scp but transfers committed git state, not dirty trees.
+sync_repo="$tmp_root/net/syncdemo/repos/main"
+mkdir -p "$sync_repo"
+git -C "$sync_repo" init -q -b main
+git -C "$sync_repo" config user.email t@t
+git -C "$sync_repo" config user.name  t
+printf 'one\n' >"$sync_repo/file.txt"
+cat >"$sync_repo/Makefile" <<'MAKE'
+build:
+	printf remote-built > remote-built.txt
+MAKE
+git -C "$sync_repo" add file.txt Makefile
+git -C "$sync_repo" commit -q -m init
+PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/net" >/dev/null
+PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/net/syncdemo" >/dev/null
+PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/net/syncdemo" >/dev/null
+
+fake_bin="$tmp_root/fake-ssh-bin"
+mkdir -p "$fake_bin"
+cat >"$fake_bin/ssh" <<'SH'
+#!/usr/bin/env sh
+host=$1
+shift
+[ -n "$host" ] || exit 2
+sh -c "$*"
+SH
+cat >"$fake_bin/scp" <<'SH'
+#!/usr/bin/env sh
+while [ "${1:-}" = "-q" ]; do
+  shift
+done
+src=$1
+dest=$2
+path=${dest#*:}
+cp "$src" "$path"
+SH
+chmod +x "$fake_bin/ssh" "$fake_bin/scp"
+
+remote_root="$tmp_root/remote-projects"
+sync_out=$(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root")
+test "$sync_out" = "$remote_root/net/syncdemo/repos/main"
+test "$(cat "$remote_root/net/syncdemo/repos/main/file.txt")" = "one"
+test "$(git -C "$remote_root/net/syncdemo/repos/main" rev-parse HEAD)" = "$(git -C "$sync_repo" rev-parse HEAD)"
+
+printf 'dirty\n' >"$sync_repo/dirty.txt"
+! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root") >/dev/null 2>&1
+rm "$sync_repo/dirty.txt"
+
+printf 'two\n' >"$sync_repo/file.txt"
+git -C "$sync_repo" add file.txt
+git -C "$sync_repo" commit -q -m two
+printf 'remote dirty\n' >"$remote_root/net/syncdemo/repos/main/file.txt"
+! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root") >/dev/null 2>&1
+git -C "$remote_root/net/syncdemo/repos/main" reset --hard >/dev/null
+
+(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" build fake "$remote_root") >/dev/null
+test "$(cat "$remote_root/net/syncdemo/repos/main/file.txt")" = "two"
+test "$(cat "$remote_root/net/syncdemo/repos/main/remote-built.txt")" = "remote-built"
+
 # pro mk repo refuses to clobber existing repos.
 ! PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh" >/dev/null 2>&1
 
