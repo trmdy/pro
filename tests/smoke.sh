@@ -234,6 +234,7 @@ cat >"$fake_bin/ssh" <<'SH'
 host=$1
 shift
 [ -n "$host" ] || exit 2
+[ -z "${FAKE_SSH_HOME:-}" ] || HOME=$FAKE_SSH_HOME
 sh -c "$*"
 SH
 cat >"$fake_bin/scp" <<'SH'
@@ -268,6 +269,35 @@ git -C "$remote_root/net/syncdemo/repos/main" reset --hard >/dev/null
 (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" build fake "$remote_root") >/dev/null
 test "$(cat "$remote_root/net/syncdemo/repos/main/file.txt")" = "two"
 test "$(cat "$remote_root/net/syncdemo/repos/main/remote-built.txt")" = "remote-built"
+
+# Omitted remote root defaults to ~/Projects, expanded on the remote host.
+local_home="$tmp_root/local-home"
+remote_home="$tmp_root/remote-home"
+default_root="$local_home/Projects"
+default_repo="$default_root/net/syncdefault/repos/main"
+mkdir -p "$default_repo" "$remote_home"
+git -C "$default_repo" init -q -b main
+git -C "$default_repo" config user.email t@t
+git -C "$default_repo" config user.name  t
+printf 'default\n' >"$default_repo/file.txt"
+git -C "$default_repo" add file.txt
+git -C "$default_repo" commit -q -m init
+HOME="$local_home" PRO_ROOT="$default_root" "$pro_bin" init "$default_root/net" >/dev/null
+HOME="$local_home" PRO_ROOT="$default_root" "$pro_bin" init "$default_root/net/syncdefault" >/dev/null
+HOME="$local_home" PRO_ROOT="$default_root" "$pro_bin" fix "$default_root/net/syncdefault" >/dev/null
+default_sync_out=$(
+  cd "$default_repo" && \
+    PATH="$fake_bin:$PATH" \
+    HOME="$local_home" \
+    FAKE_SSH_HOME="$remote_home" \
+    PRO_ROOT="$default_root" \
+    "$pro_bin" sync fake
+)
+test "$default_sync_out" = "$remote_home/Projects/net/syncdefault/repos/main"
+case "$default_sync_out" in
+  *'/~/'*) printf 'literal tilde in sync path: %s\n' "$default_sync_out" >&2; exit 1 ;;
+esac
+test "$(cat "$remote_home/Projects/net/syncdefault/repos/main/file.txt")" = "default"
 
 # pro mk repo refuses to clobber existing repos.
 ! PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh" >/dev/null 2>&1
