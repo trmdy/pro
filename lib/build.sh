@@ -216,6 +216,7 @@ _remote_smart_build() {
   remote_cmd="PRO_BUILD_DIR=$(shell_quote "$repo") bash -s"
   ssh "$host" "$remote_cmd" <<EOF
 $funcs
+export PATH="\$HOME/.cargo/bin:\$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH"
 _run_smart_build "\$PRO_BUILD_DIR"
 EOF
 }

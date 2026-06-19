@@ -219,7 +219,7 @@ git -C "$sync_repo" config user.name  t
 printf 'one\n' >"$sync_repo/file.txt"
 cat >"$sync_repo/Makefile" <<'MAKE'
 build:
-	printf remote-built > remote-built.txt
+	cargo-sentinel > remote-built.txt
 MAKE
 git -C "$sync_repo" add file.txt Makefile
 git -C "$sync_repo" commit -q -m init
@@ -235,6 +235,7 @@ host=$1
 shift
 [ -n "$host" ] || exit 2
 [ -z "${FAKE_SSH_HOME:-}" ] || HOME=$FAKE_SSH_HOME
+[ -z "${FAKE_SSH_PATH:-}" ] || PATH=$FAKE_SSH_PATH
 sh -c "$*"
 SH
 cat >"$fake_bin/scp" <<'SH'
@@ -266,7 +267,20 @@ printf 'remote dirty\n' >"$remote_root/net/syncdemo/repos/main/file.txt"
 ! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root") >/dev/null 2>&1
 git -C "$remote_root/net/syncdemo/repos/main" reset --hard >/dev/null
 
-(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" build fake "$remote_root") >/dev/null
+fake_ssh_home="$tmp_root/fake-ssh-home"
+mkdir -p "$fake_ssh_home/.cargo/bin"
+cat >"$fake_ssh_home/.cargo/bin/cargo-sentinel" <<'SH'
+#!/usr/bin/env sh
+printf remote-built
+SH
+chmod +x "$fake_ssh_home/.cargo/bin/cargo-sentinel"
+
+(cd "$sync_repo" && \
+  PATH="$fake_bin:$PATH" \
+  FAKE_SSH_HOME="$fake_ssh_home" \
+  FAKE_SSH_PATH="/usr/bin:/bin" \
+  PRO_ROOT="$tmp_root" \
+  "$pro_bin" build fake "$remote_root") >/dev/null
 test "$(cat "$remote_root/net/syncdemo/repos/main/file.txt")" = "two"
 test "$(cat "$remote_root/net/syncdemo/repos/main/remote-built.txt")" = "remote-built"
 
