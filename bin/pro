@@ -86,6 +86,9 @@ Usage:
                              (see: pro tmp help). subs: ls clean
   pro sync HOST [ROOT]     Git-first sync of current repo/branch to HOST over ssh.
                            Refuses dirty local or remote working trees.
+  pro push HOST [ROOT]     Alias for pro sync.
+  pro pull HOST [ROOT]     Git-first pull of current repo/branch from HOST over ssh.
+                           Refuses dirty local or remote working trees.
   pro build [HOST [ROOT]]  Build the current git repo. With HOST, sync first,
                            then build the matching repo on that ssh host.
   pro root                 Print project root
@@ -119,6 +122,8 @@ main() {
     co) cmd_co "$@" ;;
     tmp) cmd_tmp "$@" ;;
     sync) cmd_sync "$@" ;;
+    push) cmd_push "$@" ;;
+    pull) cmd_pull "$@" ;;
     build) cmd_build "$@" ;;
     *) die "unknown command: $cmd" ;;
   esac

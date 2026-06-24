@@ -132,7 +132,7 @@ if command -v zsh >/dev/null 2>&1; then
     source "$PRO_SHELL"
 
     _describe() { return 0 }
-    _values() { return 0 }
+    _values() { shift; added+=("$@") }
     _files() { return 0 }
 
     _wanted() {
@@ -195,6 +195,23 @@ if command -v zsh >/dev/null 2>&1; then
     added=()
     _pro_completion
     _assert_added r:pro
+
+    mkdir -p "$PRO_ROOT/Code/oss--legacy-demo" "$PRO_ROOT/Code/trmd--legacy-demo"
+    PRO_CODE_ROOT="$PRO_ROOT/Code"
+
+    words=(pro migrate "")
+    CURRENT=3
+    added=()
+    _pro_completion
+    _assert_added plan
+    _assert_added apply
+
+    words=(pro migrate plan "")
+    CURRENT=4
+    added=()
+    _pro_completion
+    _assert_added oss--legacy-demo
+    _assert_added trmd--legacy-demo
   '
 fi
 
@@ -245,8 +262,16 @@ while [ "${1:-}" = "-q" ]; do
 done
 src=$1
 dest=$2
-path=${dest#*:}
-cp "$src" "$path"
+case "$src" in
+  *:*)
+    path=${src#*:}
+    cp "$path" "$dest"
+    ;;
+  *)
+    path=${dest#*:}
+    cp "$src" "$path"
+    ;;
+esac
 SH
 chmod +x "$fake_bin/ssh" "$fake_bin/scp"
 
@@ -283,6 +308,33 @@ chmod +x "$fake_ssh_home/.cargo/bin/cargo-sentinel"
   "$pro_bin" build fake "$remote_root") >/dev/null
 test "$(cat "$remote_root/net/syncdemo/repos/main/file.txt")" = "two"
 test "$(cat "$remote_root/net/syncdemo/repos/main/remote-built.txt")" = "remote-built"
+rm "$remote_root/net/syncdemo/repos/main/remote-built.txt"
+
+git -C "$remote_root/net/syncdemo/repos/main" config user.email t@t
+git -C "$remote_root/net/syncdemo/repos/main" config user.name  t
+printf 'three\n' >"$remote_root/net/syncdemo/repos/main/file.txt"
+git -C "$remote_root/net/syncdemo/repos/main" add file.txt
+git -C "$remote_root/net/syncdemo/repos/main" commit -q -m three
+pull_out=$(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root")
+test "$pull_out" = "$sync_repo"
+test "$(cat "$sync_repo/file.txt")" = "three"
+test "$(git -C "$sync_repo" rev-parse HEAD)" = "$(git -C "$remote_root/net/syncdemo/repos/main" rev-parse HEAD)"
+
+printf 'dirty-local\n' >"$sync_repo/dirty-local.txt"
+! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root") >/dev/null 2>&1
+rm "$sync_repo/dirty-local.txt"
+
+printf 'dirty-remote\n' >"$remote_root/net/syncdemo/repos/main/dirty-remote.txt"
+! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root") >/dev/null 2>&1
+rm "$remote_root/net/syncdemo/repos/main/dirty-remote.txt"
+
+printf 'four\n' >"$sync_repo/file.txt"
+git -C "$sync_repo" add file.txt
+git -C "$sync_repo" commit -q -m four
+push_out=$(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" push fake "$remote_root")
+test "$push_out" = "$remote_root/net/syncdemo/repos/main"
+test "$(cat "$remote_root/net/syncdemo/repos/main/file.txt")" = "four"
+test "$(git -C "$remote_root/net/syncdemo/repos/main" rev-parse HEAD)" = "$(git -C "$sync_repo" rev-parse HEAD)"
 
 # Omitted remote root defaults to ~/Projects, expanded on the remote host.
 local_home="$tmp_root/local-home"

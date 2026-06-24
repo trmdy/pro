@@ -40,6 +40,8 @@ pro migrate apply TARGET # move the old workspace into ~/Projects
 pro move project SRC DST # move project to area/project
 pro move repo SRC DST    # move repo to another project, optionally renamed
 pro sync HOST [ROOT]     # git-first sync current repo/branch to HOST over ssh
+pro push HOST [ROOT]     # alias for sync
+pro pull HOST [ROOT]     # git-first pull current repo/branch from HOST over ssh
 pro build [HOST [ROOT]]  # build locally, or sync + build on HOST
 ```
 
@@ -164,16 +166,27 @@ When sourcing `shell/pro.zsh`, `pro back`, `pro wt c|s|m|back`, and
 `pro co c|s|back` cd into the result; with `-x` the shell skips the cd and the
 command runs in the target (replacing the wt process).
 
-## Sync and Build
+## Sync, Pull, and Build
 
 `pro sync` copies the current repo branch to another machine over SSH using a
-git bundle. It refuses dirty local trees, detached HEADs, dirty remote trees, and
-non-fast-forward remote branches.
+git bundle. `pro push` is an alias for `pro sync`. Both refuse dirty local
+trees, detached HEADs, dirty remote trees, and non-fast-forward remote branches.
 
 ```bash
 pro sync mac-mini
 pro sync mac-mini ~/Projects
 pro sync mac-mini:/Volumes/Work/Projects
+pro push mac-mini
+```
+
+`pro pull` performs the same Git-first transfer in the other direction for the
+current repo branch. It refuses dirty local trees, detached HEADs, dirty remote
+trees, missing remote branches, and non-fast-forward local branches.
+
+```bash
+pro pull mac-mini
+pro pull mac-mini ~/Projects
+pro pull mac-mini:/Volumes/Work/Projects
 ```
 
 The remote path mirrors the local pro layout:

@@ -150,6 +150,8 @@ _pro_completion() {
     'co:manage long-lived clones beside repos/'
     'tmp:quickly create throwaway scratch directories'
     'sync:git-first sync current repo to an ssh host'
+    'push:alias for sync'
+    'pull:git-first pull current repo from an ssh host'
     'build:build current repo locally, or on an ssh host after sync'
     'root:print the project root'
     'version:print pro version'
@@ -341,7 +343,7 @@ _pro_completion() {
           '--hard[skip trash, delete permanently]'
       fi
       ;;
-    sync|build)
+    sync|push|pull|build)
       if (( CURRENT >= 4 )); then
         _files -/
       fi
