@@ -16,33 +16,33 @@ PRO_BIN_DIR=$(cd -P "$(dirname "$_pro_script")" && pwd)
 PRO_LIB_DIR="${PRO_LIB_DIR:-$PRO_BIN_DIR/../lib}"
 unset _pro_script _pro_script_dir
 
-# shellcheck source=../lib/core.sh
+# shellcheck source=lib/core.sh
 . "$PRO_LIB_DIR/core.sh"
-# shellcheck source=../lib/context.sh
+# shellcheck source=lib/context.sh
 . "$PRO_LIB_DIR/context.sh"
-# shellcheck source=../lib/metadata.sh
+# shellcheck source=lib/metadata.sh
 . "$PRO_LIB_DIR/metadata.sh"
-# shellcheck source=../lib/index.sh
+# shellcheck source=lib/index.sh
 . "$PRO_LIB_DIR/index.sh"
-# shellcheck source=../lib/resolve.sh
+# shellcheck source=lib/resolve.sh
 . "$PRO_LIB_DIR/resolve.sh"
-# shellcheck source=../lib/migrate.sh
+# shellcheck source=lib/migrate.sh
 . "$PRO_LIB_DIR/migrate.sh"
-# shellcheck source=../lib/render.sh
+# shellcheck source=lib/render.sh
 . "$PRO_LIB_DIR/render.sh"
-# shellcheck source=../lib/slot.sh
+# shellcheck source=lib/slot.sh
 . "$PRO_LIB_DIR/slot.sh"
-# shellcheck source=../lib/wt.sh
+# shellcheck source=lib/wt.sh
 . "$PRO_LIB_DIR/wt.sh"
-# shellcheck source=../lib/co.sh
+# shellcheck source=lib/co.sh
 . "$PRO_LIB_DIR/co.sh"
-# shellcheck source=../lib/tmp.sh
+# shellcheck source=lib/tmp.sh
 . "$PRO_LIB_DIR/tmp.sh"
-# shellcheck source=../lib/sync.sh
+# shellcheck source=lib/sync.sh
 . "$PRO_LIB_DIR/sync.sh"
-# shellcheck source=../lib/build.sh
+# shellcheck source=lib/build.sh
 . "$PRO_LIB_DIR/build.sh"
-# shellcheck source=../lib/commands.sh
+# shellcheck source=lib/commands.sh
 . "$PRO_LIB_DIR/commands.sh"
 
 usage() {

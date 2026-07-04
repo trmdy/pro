@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Pretty-printed tables for `pro ls`.
 
 _pro_ls_pretty() {

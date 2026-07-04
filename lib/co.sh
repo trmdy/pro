@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # `pro co` — manage long-lived full clones beside a project's repos/.
 # Slot layout: <root>/<area>/<project>/checkouts/<repo>/<name>
 
@@ -39,17 +40,12 @@ _co_dir() {
 cmd_co_list() {
   local ctx kind area project repo
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind area project repo _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
       _co_list_repo "$area" "$project" "$repo"
       ;;
     project)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       project_repo_names "$(root_path)/$area/$project" | while IFS= read -r repo; do
         [ -n "$repo" ] || continue
         _co_list_repo "$area" "$project" "$repo"
@@ -81,17 +77,21 @@ cmd_co_create() {
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown co create flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro co c [REPO:]NAME [-b BRANCH] [--from-origin] [-x CMD]"
 
   local target area project repo name primary co_dir source primary_origin branch_name
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
   primary="$(root_path)/$area/$project/repos/$repo"
   co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
 
@@ -129,17 +129,21 @@ cmd_co_switch() {
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown co switch flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro co s [-c] [REPO:]NAME [-x CMD]"
 
   local target area project repo name co_dir branch_name
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
   co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
   if [ ! -d "$co_dir" ]; then
     [ "$create" -eq 1 ] || die "checkout not found: $co_dir (use -c to create)"
@@ -160,17 +164,21 @@ cmd_co_delete() {
       --hard)  hard=1;  shift ;;
       --) shift; break ;;
       -?*) die "unknown co delete flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro co d [REPO:]NAME [--force] [--hard]"
 
   local target area project repo name co_dir branch base ahead trashed
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
   co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
   [ -d "$co_dir" ] || die "checkout not found: $co_dir"
 
@@ -234,25 +242,25 @@ cmd_co_sync() {
     case "$1" in
       --) shift; break ;;
       -?*) die "unknown co sync flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
 
   local area project repo name co_dir target ctx kind
   if [ -n "$arg" ]; then
     target=$(resolve_slot_target "$arg")
-    area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-    project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-    repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-    name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+    IFS=$'\t' read -r area project repo name <<<"$target" || true
   else
     ctx=$(repo_context_for "$PWD")
-    kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+    IFS=$'\t' read -r kind area project repo name <<<"$ctx" || true
     [ "$kind" = checkout ] || die "no checkout specified; run inside a checkout or pass NAME"
-    area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-    project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-    repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
-    name=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $5}')
   fi
   co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
   _co_sync_one "$co_dir"
@@ -263,11 +271,9 @@ cmd_co_sync() {
 _co_collect_in_project() {
   local ctx kind co_base repo_dir co
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind AREA PROJECT _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout|project)
-      AREA=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      PROJECT=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       ;;
     *) die "run inside a project, primary repo, worktree, or checkout" ;;
   esac
@@ -318,7 +324,7 @@ cmd_co_sync_all() {
   local n=${#COS[@]} i
   local -a co_before=()
   for ((i = 0; i < n; i++)); do
-    co_before[$i]=$(git -C "${COS[$i]}" rev-parse HEAD)
+    co_before[i]=$(git -C "${COS[$i]}" rev-parse HEAD)
   done
 
   local synced=0
@@ -349,7 +355,7 @@ cmd_co() {
     "")
       local ctx kind
       ctx=$(repo_context_for "$PWD")
-      kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      IFS=$'\t' read -r kind _ <<<"$ctx" || true
       case "$kind" in
         primary|worktree|checkout|project) cmd_co_list ;;
         *) cmd_co_help ;;

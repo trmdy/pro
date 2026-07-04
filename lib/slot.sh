@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Helpers shared by the worktree (wt) and checkout (co) command families.
 # A "slot" is one entry under <project>/worktrees/<repo>/ or <project>/checkouts/<repo>/.
 
@@ -18,17 +19,12 @@ resolve_slot_target() {
   [ -n "$name" ] || die "missing name"
 
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind area project repo _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
       [ -z "$repo_part" ] || repo="$repo_part"
       ;;
     project)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       if [ -n "$repo_part" ]; then
         repo="$repo_part"
       else
@@ -54,12 +50,9 @@ resolve_slot_target() {
 current_primary_repo_path() {
   local ctx kind area project repo
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind area project repo _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
       printf '%s/%s/%s/repos/%s\n' "$(root_path)" "$area" "$project" "$repo"
       ;;
     *) die "run inside a primary repo, worktree, or checkout" ;;

@@ -3,10 +3,19 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
 pro_bin="$repo_root/bin/pro"
+# shellcheck source=tests/harness.sh
+. "$repo_root/tests/harness.sh"
+trap 't_abort "$LINENO" "$BASH_COMMAND"' ERR
+
+mtime_of() {
+  stat -f %m "$1" 2>/dev/null || stat -c %Y "$1"
+}
+
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/pro-smoke.XXXXXX")
 tmp_root=$(cd "$tmp_root" && pwd -P)
 trap 'rm -rf "$tmp_root"' EXIT
 
+t_group "setup"
 mkdir -p "$tmp_root/oss/pro/repos/pro"
 git -C "$tmp_root/oss/pro/repos/pro" init -q
 
@@ -14,55 +23,80 @@ PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/oss" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/oss/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/oss/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
+index_file="$tmp_root/_system/index.jsonl"
+index_mtime_before=$(mtime_of "$index_file")
+sleep 1
+PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
+index_mtime_after=$(mtime_of "$index_file")
+assert_eq "$index_mtime_before" "$index_mtime_after" "fresh index is not rewritten"
 
+t_group "install"
 install_prefix="$tmp_root/install-prefix"
 install_version=$(sed -n 's/^PRO_VERSION="\([^"]*\)".*/\1/p' "$repo_root/bin/pro" | sed -n '1p')
 "$repo_root/install.sh" --help | grep -q "pro $install_version"
 "$repo_root/install.sh" --prefix "$install_prefix" >/dev/null
-test "$("$install_prefix/bin/pro" --version)" = "$install_version"
-test "$(PRO_ROOT="$tmp_root" "$install_prefix/bin/pro" root)" = "$tmp_root"
+assert_eq "$install_version" "$("$install_prefix/bin/pro" --version)" "installed pro reports version"
+assert_eq "$tmp_root" "$(PRO_ROOT="$tmp_root" "$install_prefix/bin/pro" root)" "installed pro resolves root"
 "$repo_root/install.sh" --prefix "$install_prefix" --uninstall >/dev/null
 test ! -e "$install_prefix/bin/pro"
 test ! -L "$install_prefix/bin/pro"
 test ! -e "$install_prefix/lib/pro"
 test ! -L "$install_prefix/lib/pro"
 
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss/pro)" = "$tmp_root/oss/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path pro)" = "$tmp_root/oss/pro"
-PRO_ROOT="$tmp_root" "$pro_bin" ls repos | grep -q $'oss/pro\tpro\t'
+t_group "listing"
+ls_areas=$(PRO_ROOT="$tmp_root" "$pro_bin" ls areas)
+ls_projects=$(PRO_ROOT="$tmp_root" "$pro_bin" ls projects)
+ls_repos=$(PRO_ROOT="$tmp_root" "$pro_bin" ls repos)
+assert_eq $'oss\tOss\tactive' "$ls_areas" "ls areas plain TSV"
+assert_eq $'oss/pro\tPro\tactive\t1' "$ls_projects" "ls projects plain TSV"
+assert_eq $'oss/pro\tpro\t'"$tmp_root/oss/pro/repos/pro" "$ls_repos" "ls repos plain TSV"
+
+t_group "path resolution"
+assert_eq "$tmp_root/oss/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss/pro)" "path area/project"
+assert_eq "$tmp_root/oss/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path pro)" "bare path prefers project"
 
 # Disambiguation: project and repo share the name "pro".
 # Bare lookup prefers the project (existing behavior).
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path pro)"     = "$tmp_root/oss/pro"
+assert_eq "$tmp_root/oss/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path pro)" "bare project/repo collision prefers project"
 # Prefix selects scope.
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path p:pro)"   = "$tmp_root/oss/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:pro)"   = "$tmp_root/oss/pro/repos/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path a:oss)"   = "$tmp_root/oss"
+assert_eq "$tmp_root/oss/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path p:pro)" "p: prefix selects project"
+assert_eq "$tmp_root/oss/pro/repos/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:pro)" "r: prefix selects repo"
+assert_eq "$tmp_root/oss" "$(PRO_ROOT="$tmp_root" "$pro_bin" path a:oss)" "a: prefix selects area"
 # Flags mirror prefixes.
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path -p pro)"  = "$tmp_root/oss/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path -r pro)"  = "$tmp_root/oss/pro/repos/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path -a oss)"  = "$tmp_root/oss"
+assert_eq "$tmp_root/oss/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path -p pro)" "-p selects project"
+assert_eq "$tmp_root/oss/pro/repos/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path -r pro)" "-r selects repo"
+assert_eq "$tmp_root/oss" "$(PRO_ROOT="$tmp_root" "$pro_bin" path -a oss)" "-a selects area"
 # Colon-qualified forms.
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro)"      = "$tmp_root/oss/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path pro:pro)"      = "$tmp_root/oss/pro/repos/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro:pro)"  = "$tmp_root/oss/pro/repos/pro"
+assert_eq "$tmp_root/oss/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro)" "area:project resolves project"
+assert_eq "$tmp_root/oss/pro/repos/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path pro:pro)" "project:repo resolves repo"
+assert_eq "$tmp_root/oss/pro/repos/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro:pro)" "area:project:repo resolves repo"
 # Missing repo / wrong scope errors instead of silently falling through.
-! PRO_ROOT="$tmp_root" "$pro_bin" path r:oss >/dev/null 2>&1
-! PRO_ROOT="$tmp_root" "$pro_bin" path p:nonexistent >/dev/null 2>&1
-! PRO_ROOT="$tmp_root" "$pro_bin" path a:nonexistent >/dev/null 2>&1
+assert_fails "r:oss does not fall through" env PRO_ROOT="$tmp_root" "$pro_bin" path r:oss
+assert_fails "missing project fails" env PRO_ROOT="$tmp_root" "$pro_bin" path p:nonexistent
+assert_fails "missing area fails" env PRO_ROOT="$tmp_root" "$pro_bin" path a:nonexistent
+
+# Bare resolve_any falls back to repo names when no project/area matches.
+mkdir -p "$tmp_root/oss/pro/repos/solo"
+git -C "$tmp_root/oss/pro/repos/solo" init -q
+PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/oss/pro" >/dev/null
+PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
+assert_eq "$tmp_root/oss/pro/repos/solo" "$(PRO_ROOT="$tmp_root" "$pro_bin" path solo)" "bare query falls back to repo name"
 
 # Project name collision across areas exercises area:project disambiguation.
-mkdir -p "$tmp_root/lab/pro/repos"
+mkdir -p "$tmp_root/lab/pro/repos/solo"
+git -C "$tmp_root/lab/pro/repos/solo" init -q
 PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/lab"     >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/lab/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" fix  "$tmp_root/lab/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
 
-! PRO_ROOT="$tmp_root" "$pro_bin" path p:pro >/dev/null 2>&1
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro)" = "$tmp_root/oss/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path lab:pro)" = "$tmp_root/lab/pro"
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro:pro)" = "$tmp_root/oss/pro/repos/pro"
+assert_fails "ambiguous project name fails" env PRO_ROOT="$tmp_root" "$pro_bin" path p:pro
+assert_fails "ambiguous repo fallback fails" env PRO_ROOT="$tmp_root" "$pro_bin" path solo
+assert_eq "$tmp_root/oss/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro)" "qualified oss project"
+assert_eq "$tmp_root/lab/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path lab:pro)" "qualified lab project"
+assert_eq "$tmp_root/oss/pro/repos/pro" "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss:pro:pro)" "qualified repo after ambiguity"
 
+t_group "migration and moves"
 old_root="$tmp_root/Code"
 mkdir -p "$old_root/personal--demo/repos/demo"
 git -C "$old_root/personal--demo/repos/demo" init -q
@@ -227,6 +261,8 @@ if command -v zsh >/dev/null 2>&1; then
   '
 fi
 
+t_group "build and sync"
+
 # pro build detects a local repo build recipe.
 standalone_build="$tmp_root/standalone-build"
 mkdir -p "$standalone_build"
@@ -236,8 +272,8 @@ build:
 	printf built > built.txt
 MAKE
 (cd "$standalone_build" && "$pro_bin" build >/dev/null)
-test "$(cat "$standalone_build/built.txt")" = "built"
-! (cd "$tmp_root" && "$pro_bin" build) >/dev/null 2>&1
+assert_eq "built" "$(cat "$standalone_build/built.txt")" "local build recipe ran"
+assert_fails_in "build outside git repo fails" "$tmp_root" "$pro_bin" build
 
 # pro sync uses ssh/scp but transfers committed git state, not dirty trees.
 sync_repo="$tmp_root/net/syncdemo/repos/main"
@@ -319,14 +355,14 @@ test -z "$(git -C "$remote_root/net/syncdemo/repos/main" for-each-ref --format='
 test -z "$(find "$fake_ssh_tmp" -name 'pro-sync.*' -print)"
 
 printf 'dirty\n' >"$sync_repo/dirty.txt"
-! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root") >/dev/null 2>&1
+assert_fails_in "sync refuses dirty local tree" "$sync_repo" env PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root"
 rm "$sync_repo/dirty.txt"
 
 printf 'two\n' >"$sync_repo/file.txt"
 git -C "$sync_repo" add file.txt
 git -C "$sync_repo" commit -q -m two
 printf 'remote dirty\n' >"$remote_root/net/syncdemo/repos/main/file.txt"
-! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root") >/dev/null 2>&1
+assert_fails_in "sync refuses dirty remote tree" "$sync_repo" env PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root"
 test -z "$(find "$fake_ssh_tmp" -name 'pro-sync.*' -print)"
 git -C "$remote_root/net/syncdemo/repos/main" reset --hard >/dev/null
 
@@ -360,11 +396,11 @@ test "$(git -C "$sync_repo" rev-parse HEAD)" = "$(git -C "$remote_root/net/syncd
 test -z "$(git -C "$sync_repo" for-each-ref --format='%(refname)' refs/remotes/pro-pull)"
 
 printf 'dirty-local\n' >"$sync_repo/dirty-local.txt"
-! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root") >/dev/null 2>&1
+assert_fails_in "pull refuses dirty local tree" "$sync_repo" env PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root"
 rm "$sync_repo/dirty-local.txt"
 
 printf 'dirty-remote\n' >"$remote_root/net/syncdemo/repos/main/dirty-remote.txt"
-! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root") >/dev/null 2>&1
+assert_fails_in "pull refuses dirty remote tree" "$sync_repo" env PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root"
 test -z "$(find "$fake_ssh_tmp" -name 'pro-pull.*' -print)"
 rm "$remote_root/net/syncdemo/repos/main/dirty-remote.txt"
 
@@ -414,16 +450,20 @@ ipv6_default_sync_out=$(
 )
 test "$ipv6_default_sync_out" = "$remote_home/Projects/net/syncdefault/repos/main"
 
+t_group "index refresh"
+
 # pro mk repo refuses to clobber existing repos.
-! PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh" >/dev/null 2>&1
+assert_fails "mk repo refuses existing repo" env PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh"
 
 # Manually dropped repo is invisible until --refresh.
 mkdir -p "$tmp_root/tools/box/repos/dropped"
 git -C "$tmp_root/tools/box/repos/dropped" init -q
 PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
-! PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped >/dev/null 2>&1
+assert_fails "manual repo hidden before refresh" env PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped
 PRO_ROOT="$tmp_root" "$pro_bin" index --refresh >/dev/null
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped)" = "$tmp_root/tools/box/repos/dropped"
+
+t_group "tmp"
 
 # pro tmp ls sorts by mtime newest-first and includes an age column.
 tmp_ls_base="$tmp_root/tmp-ls"
@@ -439,6 +479,10 @@ printf '%s\n' "$tmp_ls_out" | awk -F '\t' '
   $2 !~ /^(<1m|[0-9]+[mhd])$/ { ok = 0 }
   END { exit ok && NR == 2 ? 0 : 1 }
 '
+named_tmp_1=$(PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp stable-name)
+named_tmp_2=$(PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp stable-name)
+assert_eq "$named_tmp_1" "$named_tmp_2" "named tmp returns stable path"
+test -d "$named_tmp_1"
 missing_flag_err="$tmp_root/missing-flag.err"
 if PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp clean --days 2>"$missing_flag_err"; then
   printf 'tmp clean --days without a value unexpectedly succeeded\n' >&2
@@ -446,7 +490,7 @@ if PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp clean --days 2
 fi
 grep -q "pro: --days requires a value" "$missing_flag_err"
 
-# ----- pro wt / pro co -----
+t_group "worktrees and checkouts"
 
 # Set up a project + primary with an initial commit so worktrees/clones work.
 mkdir -p "$tmp_root/lab/wtdemo/repos/main"
@@ -509,7 +553,7 @@ test "$(cd "$wt_dir" && PRO_ROOT="$tmp_root" "$pro_bin" back)" = "$tmp_root/lab/
 test "$(cd "$wt_dir" && PRO_ROOT="$tmp_root" "$pro_bin" wt back)" = "$tmp_root/lab/wtdemo/repos/main"
 
 # Bare name is rejected (no accidental create on typo).
-! (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt feat-x) >/dev/null 2>&1
+assert_fails_in "bare wt subcommand rejects typo" "$tmp_root/lab/wtdemo" env PRO_ROOT="$tmp_root" "$pro_bin" wt feat-x
 
 # wt s -c creates if missing.
 new_wt=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt s -c feat-y)
@@ -530,14 +574,14 @@ list_wt=$(cd "$wt_dir" && PRO_ROOT="$tmp_root" "$pro_bin" wt l)
 printf '%s\n' "$list_wt" | grep -q $'main\tfeat-x\t'
 
 # wt c rejects duplicate name.
-! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-x) >/dev/null 2>&1
+assert_fails_in "wt create rejects duplicate name" "$tmp_root/lab/wtdemo" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-x
 
 # wt d with unmerged commits is blocked without --force.
 git -C "$new_wt" commit -q --allow-empty -m work
-! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-y) >/dev/null 2>&1
+assert_fails_in "wt delete blocks unmerged branch" "$tmp_root/lab/wtdemo/repos/main" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-y
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-y --force) >/dev/null
 test ! -d "$new_wt"
-ls "$trash" | grep -q "^wt-wtdemo-main-feat-y-"
+assert_glob_exists "$trash/wt-wtdemo-main-feat-y-*" "wt delete trashes with prefix"
 
 # Clean wt deletes without --force.
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-x) >/dev/null
@@ -550,7 +594,7 @@ git -C "$tmp_root/lab/wtdemo/repos/other" config user.email t@t
 git -C "$tmp_root/lab/wtdemo/repos/other" config user.name  t
 git -C "$tmp_root/lab/wtdemo/repos/other" commit -q --allow-empty -m init
 PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/lab/wtdemo" >/dev/null
-! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-ambiguous) >/dev/null 2>&1
+assert_fails_in "multi-repo wt create requires qualifier" "$tmp_root/lab/wtdemo" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c feat-ambiguous
 qual=$(cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c other:feat-q)
 test "$qual" = "$tmp_root/lab/wtdemo/worktrees/other/feat-q"
 
@@ -574,7 +618,7 @@ test "$(cd "$co_dir" && PRO_ROOT="$tmp_root" "$pro_bin" back)" = "$tmp_root/lab/
 test "$(cd "$co_dir" && PRO_ROOT="$tmp_root" "$pro_bin" co back)" = "$tmp_root/lab/wtdemo/repos/main"
 
 # Bare name is rejected.
-! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" co review) >/dev/null 2>&1
+assert_fails_in "bare co subcommand rejects typo" "$tmp_root/lab/wtdemo/repos/main" env PRO_ROOT="$tmp_root" "$pro_bin" co review
 
 # co l includes the new checkout.
 co_list=$(cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" co l)
@@ -583,16 +627,16 @@ printf '%s\n' "$co_list" | grep -q $'main\treview\t'
 # co d trashes by default.
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co d review) >/dev/null
 test ! -d "$co_dir"
-ls "$trash" | grep -q "^co-wtdemo-main-review-"
+assert_glob_exists "$trash/co-wtdemo-main-review-*" "co delete trashes with prefix"
 
 # co c --from-origin requires an origin remote.
-! (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c origin-fail --from-origin) >/dev/null 2>&1
+assert_fails_in "co --from-origin requires origin" "$tmp_root/lab/wtdemo/repos/main" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c origin-fail --from-origin
 
-# ----- pro wt merge -----
+t_group "worktree merge"
 
 # Branch cleanup on safe delete: feat-here exists from earlier setup, no commits ahead -> merged.
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d feat-here) >/dev/null
-! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/feat-here
+assert_fails "safe wt delete removes merged branch" git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/feat-here
 
 # Create a worktree with commits, then merge it.
 mrg_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c merge-me)
@@ -607,7 +651,7 @@ test "$main_before" != "$main_after"
 test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-list --count "$main_before..$main_after")" = "1"
 test "$(git -C "$tmp_root/lab/wtdemo/repos/main" log -1 --format='%s' main)" = "first wt commit"
 test ! -d "$mrg_wt"
-! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/merge-me
+assert_fails "wt merge deletes merged branch" git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/merge-me
 
 # --no-squash keeps individual commits.
 ns_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c no-squash)
@@ -629,19 +673,19 @@ test "$(git -C "$tmp_root/lab/wtdemo/repos/main" log -1 --format='%s' main)" = "
 d_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c dirty)
 printf 'x\n' > "$d_wt/dirty-a"; git -C "$d_wt" add dirty-a; git -C "$d_wt" commit -q -m "x"
 printf 'dirt\n' > "$d_wt/uncommitted.txt"
-! (cd "$d_wt" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge dirty) >/dev/null 2>&1
+assert_fails_in "wt merge refuses dirty worktree" "$d_wt" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge dirty
 rm "$d_wt/uncommitted.txt"
 (cd "$d_wt" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt merge dirty) >/dev/null
 
-# ----- branch cleanup behavior on wt d -----
+t_group "worktree branch cleanup"
 
 # Default: branch deleted when merged.
-c_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c clean-branch)
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c clean-branch) >/dev/null
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d clean-branch) >/dev/null
-! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/clean-branch
+assert_fails "wt delete removes clean merged branch" git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/clean-branch
 
 # --no-delete-branch keeps the merged branch.
-k_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c keep-branch)
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c keep-branch) >/dev/null
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d keep-branch --no-delete-branch) >/dev/null
 git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/keep-branch
 
@@ -655,9 +699,9 @@ git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/un
 f_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c force-del)
 printf 'f\n' > "$f_wt/f-a"; git -C "$f_wt" add f-a; git -C "$f_wt" commit -q -m work
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d force-del --force -D) >/dev/null
-! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/force-del
+assert_fails "wt delete -D removes unmerged branch" git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/force-del
 
-# ----- -x / --execute -----
+t_group "execute templates"
 
 probe="$tmp_root/probe.txt"
 
@@ -694,7 +738,7 @@ rm -f "$probe"
   co c exec-co -x "pwd > $probe")
 test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/checkouts/main/exec-co"
 
-# ----- pro wt merge-all (batch, atomic) -----
+t_group "worktree merge all"
 
 # Clean slate: the exec-c worktree from earlier is still around. Remove it so
 # the batch suite starts with a known empty worktree set in repos/main.
@@ -715,9 +759,9 @@ main_after=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
 test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-list --count "$main_before..$main_after")" = "3"
 test -z "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-list --merges "$main_before..$main_after")"
 test ! -d "$ma1" && test ! -d "$ma2" && test ! -d "$ma3"
-! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-one
-! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-two
-! git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-three
+assert_fails "merge-all removes ma-one branch" git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-one
+assert_fails "merge-all removes ma-two branch" git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-two
+assert_fails "merge-all removes ma-three branch" git -C "$tmp_root/lab/wtdemo/repos/main" show-ref --verify --quiet refs/heads/ma-three
 
 # Preflight rejection: one dirty worktree aborts the whole batch, no state mutated.
 mb1=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c mb-one)
@@ -728,7 +772,7 @@ printf 'dirt\n' > "$mb2/uncommitted.txt"
 main_before=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
 mb1_sha=$(git -C "$mb1" rev-parse HEAD)
 mb2_sha=$(git -C "$mb2" rev-parse HEAD)
-! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M) >/dev/null 2>&1
+assert_fails_in "merge-all preflight rejects dirty worktree" "$tmp_root/lab/wtdemo" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M
 test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)" = "$main_before"
 test -d "$mb1" && test -d "$mb2"
 test "$(git -C "$mb1" rev-parse HEAD)" = "$mb1_sha"
@@ -748,7 +792,7 @@ printf 'two\n' > "$mc2/shared.txt"; git -C "$mc2" add shared.txt; git -C "$mc2" 
 main_before=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
 mc1_sha=$(git -C "$mc1" rev-parse HEAD)
 mc2_sha=$(git -C "$mc2" rev-parse HEAD)
-! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M) >/dev/null 2>&1
+assert_fails_in "merge-all rolls back on conflict" "$tmp_root/lab/wtdemo" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt M
 test "$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)" = "$main_before"
 test -d "$mc1" && test -d "$mc2"
 test "$(git -C "$mc1" rev-parse HEAD)" = "$mc1_sha"
@@ -757,7 +801,7 @@ test "$(git -C "$mc2" rev-parse HEAD)" = "$mc2_sha"
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d mc-one --force -D) >/dev/null
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d mc-two --force -D) >/dev/null
 
-# ----- pro co sync / sync-all -----
+t_group "checkout sync"
 
 # Single sync ff-only: create a checkout, advance primary, sync the checkout.
 sy=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c sync-one)
@@ -769,14 +813,14 @@ test "$(git -C "$sy" rev-parse HEAD)" = "$new_main"
 
 # Single sync refuses when checkout is dirty.
 printf 'dirt\n' > "$sy/uncommitted.txt"
-! (cd "$sy" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y) >/dev/null 2>&1
+assert_fails_in "co sync refuses dirty checkout" "$sy" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y
 rm "$sy/uncommitted.txt"
 
 # Single sync fails ff-only when checkout has diverged. State unchanged on failure.
 git -C "$sy" commit -q --allow-empty -m "local fork"
 sy_diverged=$(git -C "$sy" rev-parse HEAD)
 git -C "$tmp_root/lab/wtdemo/repos/main" commit -q --allow-empty -m "advance fork"
-! (cd "$sy" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y) >/dev/null 2>&1
+assert_fails_in "co sync refuses divergent checkout" "$sy" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co y
 test "$(git -C "$sy" rev-parse HEAD)" = "$sy_diverged"
 # Reset sy back so the next tests start fresh.
 git -C "$sy" reset --hard HEAD~1 >/dev/null
@@ -795,8 +839,7 @@ test "$(git -C "$sa2" rev-parse HEAD)" = "$newer_main"
 # sync-all preflight: one dirty checkout aborts the whole batch.
 printf 'd\n' > "$sa1/uncommitted.txt"
 git -C "$tmp_root/lab/wtdemo/repos/main" commit -q --allow-empty -m "advance 3"
-new3=$(git -C "$tmp_root/lab/wtdemo/repos/main" rev-parse main)
-! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co Y) >/dev/null 2>&1
+assert_fails_in "co sync-all preflight rejects dirty checkout" "$tmp_root/lab/wtdemo" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co Y
 # Nothing moved.
 test "$(git -C "$sa1" rev-parse HEAD)" = "$newer_main"
 test "$(git -C "$sa2" rev-parse HEAD)" = "$newer_main"
@@ -809,12 +852,12 @@ git -C "$sa2" commit -q --allow-empty -m "sa-two local fork"
 sa2_diverged=$(git -C "$sa2" rev-parse HEAD)
 sa1_before=$(git -C "$sa1" rev-parse HEAD)
 sy_before=$(git -C "$sy" rev-parse HEAD)
-! (cd "$tmp_root/lab/wtdemo" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co Y) >/dev/null 2>&1
+assert_fails_in "co sync-all rolls back after failure" "$tmp_root/lab/wtdemo" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co Y
 test "$(git -C "$sa1" rev-parse HEAD)" = "$sa1_before"
 test "$(git -C "$sa2" rev-parse HEAD)" = "$sa2_diverged"
 test "$(git -C "$sy"  rev-parse HEAD)" = "$sy_before"
 
-# ----- core metadata / doctor -----
+t_group "doctor and metadata"
 
 atomic_dir="$tmp_root/atomic"
 mkdir -p "$atomic_dir"
@@ -838,39 +881,39 @@ PRO_ROOT="$doctor_root" "$pro_bin" init "$doctor_b" >/dev/null
 PRO_ROOT="$doctor_root" "$pro_bin" init "$doctor_b/mismatch" >/dev/null
 PRO_ROOT="$doctor_root" "$pro_bin" fix "$doctor_b/mismatch" >/dev/null
 doctor_healthy=$(PRO_ROOT="$doctor_root" "$pro_bin" doctor)
-test -z "$doctor_healthy"
+assert_empty "$doctor_healthy" "doctor reports nothing for healthy tree"
 
 rm -rf "$doctor_a/missing/repos/vanish"
 mkdir -p "$doctor_a/missing/repos/ghost"
 git -C "$doctor_a/missing/repos/ghost" init -q -b main
 doctor_log="$tmp_root/doctor.log"
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
 if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a" >"$doctor_log"; then
-  printf 'doctor accepted broken area\n' >&2
-  exit 1
+  _t_fail "doctor rejects broken area"
 fi
-grep -F -q $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log"
-grep -F -q $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log"
+assert_grep $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log" "doctor reports missing repo"
+assert_grep $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log" "doctor reports unregistered repo"
 
 jq '.id = "wrong-area"' "$doctor_b/area.json" >"$doctor_b/area.tmp"
 mv "$doctor_b/area.tmp" "$doctor_b/area.json"
 jq '.id = "doctor-b/wrong-project"' "$doctor_b/mismatch/project.json" >"$doctor_b/mismatch/project.tmp"
 mv "$doctor_b/mismatch/project.tmp" "$doctor_b/mismatch/project.json"
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
 if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_b" >"$doctor_log"; then
-  printf 'doctor accepted mismatched ids\n' >&2
-  exit 1
+  _t_fail "doctor rejects mismatched ids"
 fi
-grep -F -q $'area id mismatch\t'"$doctor_b/area.json" "$doctor_log"
-grep -F -q $'project id mismatch\t'"$doctor_b/mismatch/project.json" "$doctor_log"
+assert_grep $'area id mismatch\t'"$doctor_b/area.json" "$doctor_log" "doctor reports area id mismatch"
+assert_grep $'project id mismatch\t'"$doctor_b/mismatch/project.json" "$doctor_log" "doctor reports project id mismatch"
 
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
 if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a" >"$doctor_log"; then
-  printf 'doctor accepted broken scoped area\n' >&2
-  exit 1
+  _t_fail "doctor rejects broken scoped area"
 fi
-grep -F -q $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log"
-grep -F -q $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log"
+assert_grep $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log" "scoped doctor reports missing repo"
+assert_grep $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log" "scoped doctor reports unregistered repo"
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
 if grep -F -q "$doctor_b" "$doctor_log"; then
-  printf 'doctor area scope leaked outside target\n' >&2
-  exit 1
+  _t_fail "doctor area scope does not leak outside target"
 fi
 
 fake_date_bin="$tmp_root/fake-date-bin"
@@ -904,4 +947,5 @@ test -d "$trash_stem"
 test -d "$trash_stem-2"
 test ! -e "$trash_stem/trash-collision"
 
+t_done
 printf 'ok\n'

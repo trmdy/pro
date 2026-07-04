@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # `pro wt` — manage git worktrees beside a project's repos/.
 # Slot layout: <root>/<area>/<project>/worktrees/<repo>/<name>
 
@@ -71,17 +72,12 @@ _maybe_delete_branch() {
 cmd_wt_list() {
   local ctx kind area project repo
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind area project repo _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
       _wt_list_repo "$area" "$project" "$repo"
       ;;
     project)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       project_repo_names "$(root_path)/$area/$project" | while IFS= read -r repo; do
         [ -n "$repo" ] || continue
         _wt_list_repo "$area" "$project" "$repo"
@@ -112,17 +108,21 @@ cmd_wt_create() {
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt create flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro wt c [REPO:]NAME [-b BRANCH] [-x CMD]"
 
   local target area project repo name primary wt_dir branch_name
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
 
   primary="$(root_path)/$area/$project/repos/$repo"
   wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
@@ -155,17 +155,21 @@ cmd_wt_switch() {
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt switch flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro wt s [-c] [REPO:]NAME [-x CMD]"
 
   local target area project repo name wt_dir branch_name
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
   wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
 
   if [ ! -d "$wt_dir" ]; then
@@ -189,17 +193,21 @@ cmd_wt_delete() {
       -D|--force-delete-branch) force_del=1; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt delete flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro wt d [REPO:]NAME [--force] [--hard] [--no-delete-branch] [-D]"
 
   local target area project repo name primary wt_dir branch base ahead trashed
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
   primary="$(root_path)/$area/$project/repos/$repo"
   wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
   [ -d "$wt_dir" ] || die "worktree not found: $wt_dir"
@@ -300,25 +308,25 @@ cmd_wt_merge() {
       --no-remove) remove=0; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt merge flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
 
   local area project repo name target ctx kind
   if [ -n "$arg" ]; then
     target=$(resolve_slot_target "$arg")
-    area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-    project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-    repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-    name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+    IFS=$'\t' read -r area project repo name <<<"$target" || true
   else
     ctx=$(repo_context_for "$PWD")
-    kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+    IFS=$'\t' read -r kind area project repo name <<<"$ctx" || true
     [ "$kind" = worktree ] || die "no worktree specified; run inside a worktree or pass NAME"
-    area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-    project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-    repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
-    name=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $5}')
   fi
 
   local primary wt_dir wt_branch base base_sha target_wt final
@@ -366,15 +374,11 @@ cmd_wt_merge() {
 _wt_collect_in_project() {
   local ctx kind wt_base repo_dir wt_dir rel
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind AREA PROJECT _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout)
-      AREA=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      PROJECT=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       ;;
     project)
-      AREA=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      PROJECT=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       ;;
     *) die "run inside a project, primary repo, worktree, or checkout" ;;
   esac
@@ -415,7 +419,7 @@ cmd_wt_merge_all() {
   local i wt rel repo name primary branch base
   for ((i = 0; i < ${#WTS[@]}; i++)); do
     wt="${WTS[$i]}"
-    rel=${wt#$(root_path)/$AREA/$PROJECT/worktrees/}
+    rel=${wt#"$(root_path)"/"$AREA"/"$PROJECT"/worktrees/}
     repo=${rel%%/*}
     name=${rel#*/}
     primary="$(root_path)/$AREA/$PROJECT/repos/$repo"
@@ -430,11 +434,11 @@ cmd_wt_merge_all() {
     git -C "$primary" show-ref --verify --quiet "refs/heads/$base" \
       || die "refusing: target '$base' missing in $primary"
 
-    wt_primary[$i]="$primary"
-    wt_branch[$i]="$branch"
-    wt_branch_sha[$i]=$(git -C "$wt" rev-parse HEAD)
-    wt_base[$i]="$base"
-    wt_base_sha[$i]=$(git -C "$primary" rev-parse "$base")
+    wt_primary[i]="$primary"
+    wt_branch[i]="$branch"
+    wt_branch_sha[i]=$(git -C "$wt" rev-parse HEAD)
+    wt_base[i]="$base"
+    wt_base_sha[i]=$(git -C "$primary" rev-parse "$base")
   done
 
   # Roll back batches 0..up_to-1 to their snapshot SHAs (worktree + target).
@@ -506,7 +510,7 @@ cmd_wt() {
     "")
       local ctx kind
       ctx=$(repo_context_for "$PWD")
-      kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      IFS=$'\t' read -r kind _ <<<"$ctx" || true
       case "$kind" in
         primary|worktree|checkout|project) cmd_wt_list ;;
         *) cmd_wt_help ;;

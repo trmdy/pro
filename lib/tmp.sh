@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # `pro tmp` — quickly create throwaway scratch directories.
 # Layout: <root>/_tmp/<stamp>  (or  <root>/_tmp/<name>-<stamp>)
 # Override the base with $PRO_TMP_DIR. The base lives under $PRO_ROOT by

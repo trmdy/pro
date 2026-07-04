@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Inspect legacy ~/Code/owner--project workspaces and build a migration plan.
 
 resolve_old_workspace() {
@@ -63,8 +64,7 @@ migration_record() {
   workspace=$(resolve_old_workspace "$target")
   slug=$(basename "$workspace")
   parsed=$(parse_legacy_slug "$slug")
-  area=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $2}')
+  IFS=$'\t' read -r area project <<<"$parsed" || true
   dest="$(root_path)/$area/$project"
   project_json="$workspace/project.json"
   repos=$(workspace_repo_summary "$workspace")
