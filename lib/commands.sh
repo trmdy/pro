@@ -76,7 +76,11 @@ cmd_index() {
         done
   fi
 
-  build_index --force
+  if [ "$refresh" -eq 1 ]; then
+    build_index --force
+  else
+    build_index
+  fi
 }
 
 cmd_ls() {
