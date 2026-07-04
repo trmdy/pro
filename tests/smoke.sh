@@ -15,6 +15,18 @@ PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/oss/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/oss/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
 
+install_prefix="$tmp_root/install-prefix"
+install_version=$(sed -n 's/^PRO_VERSION="\([^"]*\)".*/\1/p' "$repo_root/bin/pro" | sed -n '1p')
+"$repo_root/install.sh" --help | grep -q "pro $install_version"
+"$repo_root/install.sh" --prefix "$install_prefix" >/dev/null
+test "$("$install_prefix/bin/pro" --version)" = "$install_version"
+test "$(PRO_ROOT="$tmp_root" "$install_prefix/bin/pro" root)" = "$tmp_root"
+"$repo_root/install.sh" --prefix "$install_prefix" --uninstall >/dev/null
+test ! -e "$install_prefix/bin/pro"
+test ! -L "$install_prefix/bin/pro"
+test ! -e "$install_prefix/lib/pro"
+test ! -L "$install_prefix/lib/pro"
+
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" path oss/pro)" = "$tmp_root/oss/pro"
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" path pro)" = "$tmp_root/oss/pro"
 PRO_ROOT="$tmp_root" "$pro_bin" ls repos | grep -q $'oss/pro\tpro\t'

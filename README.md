@@ -19,6 +19,31 @@ pro init
 pro fix
 ```
 
+## Install
+
+`pro` targets Bash 3.2, so the stock macOS Bash is supported.
+
+Install into `~/.local`:
+
+```bash
+./install.sh
+```
+
+Install somewhere else, or symlink the checkout for development:
+
+```bash
+./install.sh --prefix "$HOME/.local"
+./install.sh --prefix "$HOME/.local" --symlink
+./install.sh --prefix "$HOME/.local" --uninstall
+```
+
+The installer places the runnable copy under `$PREFIX/lib/pro`, exposes
+`$PREFIX/bin/pro`, and prints the zsh hook line to add to your shell startup:
+
+```bash
+source "$HOME/.local/lib/pro/shell/pro.zsh"
+```
+
 ## Commands
 
 ```bash

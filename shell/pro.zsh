@@ -2,9 +2,16 @@
 #
 #   source ~/Projects/oss/pro/repos/pro/shell/pro.zsh
 
-_pro_bin="${PRO_BIN:-$HOME/Projects/oss/pro/repos/pro/bin/pro}"
-
 unalias pro 2>/dev/null || true
+
+if [[ -n "${PRO_BIN:-}" ]]; then
+  _pro_bin="$PRO_BIN"
+elif _pro_found=$(command -v pro 2>/dev/null) && [[ "$_pro_found" == */* ]]; then
+  _pro_bin="$_pro_found"
+else
+  _pro_bin="$HOME/Projects/oss/pro/repos/pro/bin/pro"
+fi
+unset _pro_found
 
 _pro_run_or_cd() {
   local sub="$1"; shift
