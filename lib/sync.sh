@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Git-first SSH sync for the repo implied by the current directory.
 
 _default_remote_root() {
@@ -22,17 +23,41 @@ _parse_ssh_target() {
       *:*)
         host=${spec%%:*}
         path=${spec#*:}
-        if [ -n "$host" ] && [ -n "$path" ]; then
-          root="$path"
-        else
-          host="$spec"
-        fi
+        case "$host" in
+          *'['*|*']'*)
+            host="$spec"
+            ;;
+          *)
+            case "$path" in
+              /*|~*)
+                if [ -n "$host" ] && [ -n "$path" ]; then
+                  root="$path"
+                else
+                  host="$spec"
+                fi
+                ;;
+              *)
+                host="$spec"
+                ;;
+            esac
+            ;;
+        esac
         ;;
     esac
   fi
 
   [ -n "$root" ] || root=$(_default_remote_root)
   printf '%s\t%s\n' "$host" "$root"
+}
+
+_cleanup_sync_tmp() {
+  local bundle="$1" remote_tmp="$2" host="$3" remote_out="$4"
+  rm -f "$bundle"
+  [ -z "$remote_out" ] || rm -f "$remote_out"
+  if [ -n "$remote_tmp" ]; then
+    # shellcheck disable=SC2029
+    ssh "$host" "rm -f $(shell_quote "$remote_tmp")" >/dev/null 2>&1 || true
+  fi
 }
 
 _current_sync_repo_record() {
@@ -93,7 +118,7 @@ cmd_sync() {
         ;;
     esac
   done
-  [ -n "$target" ] || die "usage: pro sync HOST [REMOTE_ROOT]"
+  [ -n "$target" ] || die "usage: pro sync HOST [REMOTE_ROOT] (use HOST REMOTE_ROOT for hosts containing colons)"
 
   remote_info=$(_parse_ssh_target "$target" "$remote_root")
   host=$(printf '%s\n' "$remote_info" | awk -F '\t' '{print $1}')
@@ -110,10 +135,14 @@ cmd_sync() {
 
   bundle=$(tmpfile)
   remote_tmp=""
-  trap 'rm -f "$bundle"; [ -z "$remote_tmp" ] || ssh "$host" "rm -f $(shell_quote "$remote_tmp")" >/dev/null 2>&1 || true' EXIT HUP INT TERM
+  remote_out=""
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"' EXIT
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"; trap - HUP; kill -HUP $$' HUP
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"; trap - INT; kill -INT $$' INT
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"; trap - TERM; kill -TERM $$' TERM
 
   git -C "$repo_dir" bundle create "$bundle" "$branch" >/dev/null
-  remote_tmp=$(ssh "$host" "mktemp /tmp/pro-sync.XXXXXX.bundle")
+  remote_tmp=$(ssh "$host" "mktemp /tmp/pro-sync.bundle.XXXXXX")
   scp -q "$bundle" "$host:$remote_tmp"
 
   remote_cmd="PRO_SYNC_BUNDLE=$(shell_quote "$remote_tmp") \
@@ -151,7 +180,10 @@ branch=$PRO_SYNC_BRANCH
 origin=$PRO_SYNC_ORIGIN
 head=$PRO_SYNC_HEAD
 
-trap 'rm -f "$bundle"' EXIT HUP INT TERM
+trap 'rm -f "$bundle"' EXIT
+trap 'rm -f "$bundle"; trap - HUP; kill -HUP $$' HUP
+trap 'rm -f "$bundle"; trap - INT; kill -INT $$' INT
+trap 'rm -f "$bundle"; trap - TERM; kill -TERM $$' TERM
 
 command -v git >/dev/null 2>&1 || die "git is required on remote host"
 mkdir -p "$root"
@@ -195,7 +227,8 @@ fi
 printf '%s\n' "$repo_dir"
 REMOTE
   then
-    rm -f "$remote_out"
+    _cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"
+    trap - EXIT HUP INT TERM
     return 1
   fi
   remote_repo=$(cat "$remote_out")
@@ -244,7 +277,7 @@ cmd_pull() {
         ;;
     esac
   done
-  [ -n "$target" ] || die "usage: pro pull HOST [REMOTE_ROOT]"
+  [ -n "$target" ] || die "usage: pro pull HOST [REMOTE_ROOT] (use HOST REMOTE_ROOT for hosts containing colons)"
 
   remote_info=$(_parse_ssh_target "$target" "$remote_root")
   host=$(printf '%s\n' "$remote_info" | awk -F '\t' '{print $1}')
@@ -260,9 +293,13 @@ cmd_pull() {
 
   bundle=$(tmpfile)
   remote_tmp=""
-  trap 'rm -f "$bundle"; [ -z "$remote_tmp" ] || ssh "$host" "rm -f $(shell_quote "$remote_tmp")" >/dev/null 2>&1 || true' EXIT HUP INT TERM
+  remote_out=""
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"' EXIT
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"; trap - HUP; kill -HUP $$' HUP
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"; trap - INT; kill -INT $$' INT
+  trap '_cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"; trap - TERM; kill -TERM $$' TERM
 
-  remote_tmp=$(ssh "$host" "mktemp /tmp/pro-pull.XXXXXX.bundle")
+  remote_tmp=$(ssh "$host" "mktemp /tmp/pro-pull.bundle.XXXXXX")
   remote_cmd="PRO_PULL_BUNDLE=$(shell_quote "$remote_tmp") \
 PRO_PULL_ROOT=$(shell_quote "$remote_root") \
 PRO_PULL_AREA=$(shell_quote "$area") \
@@ -312,7 +349,8 @@ git -C "$repo_dir" bundle create "$bundle" "$branch" >/dev/null
 printf '%s\n' "$head"
 REMOTE
   then
-    rm -f "$remote_out"
+    _cleanup_sync_tmp "$bundle" "$remote_tmp" "$host" "$remote_out"
+    trap - EXIT HUP INT TERM
     return 1
   fi
   remote_head=$(cat "$remote_out")

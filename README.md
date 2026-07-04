@@ -214,6 +214,15 @@ pro pull mac-mini ~/Projects
 pro pull mac-mini:/Volumes/Work/Projects
 ```
 
+The `HOST:ROOT` shorthand only splits when `ROOT` starts with `/` or `~`, and
+the host portion contains no square brackets. For IPv6 literals or other hosts
+with colons, use the explicit two-argument form:
+
+```bash
+pro sync '[::1]' ~/Projects
+pro pull '[::1]' ~/Projects
+```
+
 The remote path mirrors the local pro layout:
 `ROOT/<area>/<project>/repos/<repo>`. If `ROOT` is omitted, it defaults to
 `$PRO_REMOTE_ROOT`, then `~/Projects` when your local `$PRO_ROOT` is under

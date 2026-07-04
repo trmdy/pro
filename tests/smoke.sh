@@ -257,7 +257,9 @@ PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/net/syncdemo" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/net/syncdemo" >/dev/null
 
 fake_bin="$tmp_root/fake-ssh-bin"
-mkdir -p "$fake_bin"
+fake_ssh_tmp="$tmp_root/fake-ssh-tmp"
+mkdir -p "$fake_bin" "$fake_ssh_tmp"
+export FAKE_SSH_TMP="$fake_ssh_tmp"
 cat >"$fake_bin/ssh" <<'SH'
 #!/usr/bin/env sh
 host=$1
@@ -265,10 +267,28 @@ shift
 [ -n "$host" ] || exit 2
 [ -z "${FAKE_SSH_HOME:-}" ] || HOME=$FAKE_SSH_HOME
 [ -z "${FAKE_SSH_PATH:-}" ] || PATH=$FAKE_SSH_PATH
+if [ -n "${FAKE_SSH_TMP:-}" ]; then
+  mkdir -p "$FAKE_SSH_TMP"
+  case "$*" in
+    "mktemp /tmp/pro-"*)
+      template=${*#mktemp /tmp/}
+      mktemp "$FAKE_SSH_TMP/$template"
+      exit
+      ;;
+  esac
+fi
 sh -c "$*"
 SH
 cat >"$fake_bin/scp" <<'SH'
 #!/usr/bin/env sh
+remote_path() {
+  case "$1" in
+    \[*\]:*) printf '%s\n' "${1#*\]:}" ;;
+    *:*) printf '%s\n' "${1#*:}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
 while [ "${1:-}" = "-q" ]; do
   shift
 done
@@ -276,11 +296,11 @@ src=$1
 dest=$2
 case "$src" in
   *:*)
-    path=${src#*:}
+    path=$(remote_path "$src")
     cp "$path" "$dest"
     ;;
   *)
-    path=${dest#*:}
+    path=$(remote_path "$dest")
     cp "$src" "$path"
     ;;
 esac
@@ -293,6 +313,10 @@ test "$sync_out" = "$remote_root/net/syncdemo/repos/main"
 test "$(cat "$remote_root/net/syncdemo/repos/main/file.txt")" = "one"
 test "$(git -C "$remote_root/net/syncdemo/repos/main" rev-parse HEAD)" = "$(git -C "$sync_repo" rev-parse HEAD)"
 
+colon_sync_out=$(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync "fake:$remote_root")
+test "$colon_sync_out" = "$remote_root/net/syncdemo/repos/main"
+test -z "$(find "$fake_ssh_tmp" -name 'pro-sync.*' -print)"
+
 printf 'dirty\n' >"$sync_repo/dirty.txt"
 ! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root") >/dev/null 2>&1
 rm "$sync_repo/dirty.txt"
@@ -302,6 +326,7 @@ git -C "$sync_repo" add file.txt
 git -C "$sync_repo" commit -q -m two
 printf 'remote dirty\n' >"$remote_root/net/syncdemo/repos/main/file.txt"
 ! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync fake "$remote_root") >/dev/null 2>&1
+test -z "$(find "$fake_ssh_tmp" -name 'pro-sync.*' -print)"
 git -C "$remote_root/net/syncdemo/repos/main" reset --hard >/dev/null
 
 fake_ssh_home="$tmp_root/fake-ssh-home"
@@ -338,6 +363,7 @@ rm "$sync_repo/dirty-local.txt"
 
 printf 'dirty-remote\n' >"$remote_root/net/syncdemo/repos/main/dirty-remote.txt"
 ! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root") >/dev/null 2>&1
+test -z "$(find "$fake_ssh_tmp" -name 'pro-pull.*' -print)"
 rm "$remote_root/net/syncdemo/repos/main/dirty-remote.txt"
 
 printf 'four\n' >"$sync_repo/file.txt"
@@ -376,6 +402,15 @@ case "$default_sync_out" in
   *'/~/'*) printf 'literal tilde in sync path: %s\n' "$default_sync_out" >&2; exit 1 ;;
 esac
 test "$(cat "$remote_home/Projects/net/syncdefault/repos/main/file.txt")" = "default"
+ipv6_default_sync_out=$(
+  cd "$default_repo" && \
+    PATH="$fake_bin:$PATH" \
+    HOME="$local_home" \
+    FAKE_SSH_HOME="$remote_home" \
+    PRO_ROOT="$default_root" \
+    "$pro_bin" sync '[::1]'
+)
+test "$ipv6_default_sync_out" = "$remote_home/Projects/net/syncdefault/repos/main"
 
 # pro mk repo refuses to clobber existing repos.
 ! PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh" >/dev/null 2>&1
