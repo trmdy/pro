@@ -36,6 +36,8 @@ unset _pro_script _pro_script_dir
 . "$PRO_LIB_DIR/wt.sh"
 # shellcheck source=lib/co.sh
 . "$PRO_LIB_DIR/co.sh"
+# shellcheck source=lib/pool.sh
+. "$PRO_LIB_DIR/pool.sh"
 # shellcheck source=lib/tmp.sh
 . "$PRO_LIB_DIR/tmp.sh"
 # shellcheck source=lib/sync.sh
@@ -81,6 +83,8 @@ Usage:
                              subs: l c s d m M (merge-all)
   pro co [sub] [args]      Manage long-lived clones beside repos/ (see: pro co help)
                              subs: l c s d y (sync) Y (sync-all)
+  pro pool [sub] [args]    Manage named pools of checkouts (see: pro pool help)
+                             subs: l c e d y (sync)
   pro tmp [name]           Make/enter a scratch dir under $PRO_ROOT/_tmp and cd
                              into it; bare = timestamped, <name> = stable.
                              (see: pro tmp help). subs: ls clean
@@ -120,6 +124,7 @@ main() {
     move|mv) cmd_move "$@" ;;
     wt) cmd_wt "$@" ;;
     co) cmd_co "$@" ;;
+    pool) cmd_pool "$@" ;;
     tmp) cmd_tmp "$@" ;;
     sync) cmd_sync "$@" ;;
     push) cmd_push "$@" ;;

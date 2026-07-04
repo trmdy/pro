@@ -54,6 +54,23 @@ pro() {
           ;;
       esac
       ;;
+    pool)
+      shift
+      case "${1:-}" in
+        c|create|e|extend)
+          # create --size / extend print one path per created member;
+          # cd into the last one.
+          local out dest
+          out="$("$_pro_bin" pool "$@")" || return
+          [[ -n "$out" ]] && print -r -- "$out"
+          dest="${out##*$'\n'}"
+          [[ -n "$dest" && -d "$dest" ]] && builtin cd "$dest"
+          ;;
+        *)
+          "$_pro_bin" pool "$@"
+          ;;
+      esac
+      ;;
     tmp)
       shift
       case "${1:-}" in
@@ -116,6 +133,18 @@ _pro_repos() {
   ' "$index" 2>/dev/null | awk 'NF && !seen[$0]++'
 }
 
+_pro_pools() {
+  local index
+  index=$(_pro_completion_index) || return
+  jq -r '
+    (.repos // [])[]
+    | .name as $r
+    | (.pools // [])[]
+    | (.name),
+      ($r + ":" + .name)
+  ' "$index" 2>/dev/null | awk 'NF && !seen[$0]++'
+}
+
 _pro_completion_queries() {
   { _pro_areas; _pro_projects; _pro_repos; } | awk 'NF && !seen[$0]++'
 }
@@ -155,6 +184,7 @@ _pro_completion() {
     'move:move projects between areas or repos between projects'
     'wt:manage git worktrees beside repos/'
     'co:manage long-lived clones beside repos/'
+    'pool:manage named pools of checkouts'
     'tmp:quickly create throwaway scratch directories'
     'sync:git-first sync current repo to an ssh host'
     'push:alias for sync'
@@ -330,6 +360,34 @@ _pro_completion() {
               targets+=("${dir:t}")
             done
             _pro_complete_targets pro-slot-targets "$slot" "${targets[@]}"
+            ;;
+        esac
+      fi
+      ;;
+    pool)
+      if (( CURRENT == 3 )); then
+        local -a subs
+        subs=(
+          'l:list pools'
+          'ls:list pools'
+          'list:list pools'
+          'c:create a pool on the current repo'
+          'create:create a pool on the current repo'
+          'e:extend pool with the next member checkout(s)'
+          'extend:extend pool with the next member checkout(s)'
+          'd:delete pool config'
+          'delete:delete pool config'
+          'y:sync pool members to origin base branch'
+          'sync:sync pool members to origin base branch'
+          'help:show help'
+        )
+        _describe -t pro-pool-subs 'pool subcommand' subs
+      elif (( CURRENT >= 4 )); then
+        case "${words[3]}" in
+          e|extend|d|delete|rm|remove|y|sync)
+            local -a pool_targets
+            pool_targets=("${(@f)$(_pro_pools)}")
+            _pro_complete_targets pro-pool-targets 'pool' "${pool_targets[@]}"
             ;;
         esac
       fi

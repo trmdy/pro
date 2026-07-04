@@ -133,8 +133,14 @@ refresh_project_repos() {
     printf '[]\n' >"$repos_json"
   fi
 
+  # Re-scan repos/ from disk, but carry per-repo pool config (repos[].pools)
+  # over from the previous entries — pools are configuration, not derivable
+  # from the directory scan.
   tmp=$(tmpfile_for "$file")
-  if ! jq --slurpfile repos "$repos_json" '.repos = $repos[0]' "$file" >"$tmp"; then
+  if ! jq --slurpfile repos "$repos_json" '
+    ([ .repos[]? | select(.pools != null) | {key: .name, value: .pools} ] | from_entries) as $pools
+    | .repos = ($repos[0] | map(. + (if $pools[.name] then {pools: $pools[.name]} else {} end)))
+  ' "$file" >"$tmp"; then
     rm -f "$tmp" "$repos_json"
     die "failed to write $file"
   fi

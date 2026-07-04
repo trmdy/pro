@@ -324,6 +324,7 @@ cmd_mk_repo() {
 
 cmd_doctor() {
   local target="${1:-$(root_path)}" root ctx kind found=0 projects_tmp dir area project project_dir file id expected repos_dir repo_name repo_path repo_dir repo_rel
+  local pool_repo pool_name pool_branch pool_occ pool_max pool_dir pool_count
   root=$(root_path)
   ctx=$(context_for "$target")
   IFS=$'\t' read -r kind area project project_dir <<<"$ctx" || true
@@ -426,6 +427,52 @@ cmd_doctor() {
         fi
       done < <(find "$repos_dir" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort)
     fi
+
+    # Checkout pools: validate config and the <pool>-<n> member convention.
+    # A pool with zero members is informational, not an error.
+    while IFS=$'\t' read -r pool_repo pool_name pool_branch pool_occ pool_max; do
+      [ -n "$pool_repo" ] || continue
+      if [ -z "$pool_name" ] || ! is_slug "$pool_name"; then
+        printf 'invalid pool name\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"
+        found=1
+        continue
+      fi
+      if [ -z "$pool_branch" ]; then
+        printf 'pool missing branch\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"
+        found=1
+      fi
+      case "$pool_occ" in
+        ''|*[!0-9]*|0) printf 'invalid pool maxOccupancy\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"; found=1 ;;
+      esac
+      case "$pool_max" in
+        ''|*[!0-9]*|0) printf 'invalid pool maxSize\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"; found=1 ;;
+      esac
+      pool_count=0
+      while IFS=$'\t' read -r _ pool_dir; do
+        [ -n "$pool_dir" ] || continue
+        pool_count=$((pool_count + 1))
+        if ! git -C "$pool_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          printf 'pool member not a git repo\t%s\n' "$pool_dir"
+          found=1
+        fi
+      done < <(_pool_members "$area" "$project" "$pool_repo" "$pool_name")
+      if [ "$pool_count" -eq 0 ]; then
+        printf 'pool has no members (info)\t%s\t%s:%s\n' "$project_dir" "$pool_repo" "$pool_name"
+      fi
+    done < <(jq -r '
+      .repos[]? | .name as $r | .pools[]?
+      | [$r, (.name // ""), (.branch // ""), (.maxOccupancy // 1 | tostring), (.maxSize // 32 | tostring)]
+      | @tsv
+    ' "$file" 2>/dev/null)
+
+    while IFS=$'\t' read -r pool_repo pool_name; do
+      [ -n "$pool_name" ] || continue
+      printf 'duplicate pool\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"
+      found=1
+    done < <(jq -r '
+      .repos[]? | .name as $r
+      | ((.pools // []) | group_by(.name) | .[] | select(length > 1) | [$r, (.[0].name // "")] | @tsv)
+    ' "$file" 2>/dev/null)
   done <"$projects_tmp"
 
   rm -f "$projects_tmp"
