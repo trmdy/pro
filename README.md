@@ -64,6 +64,7 @@ pro migrate plan TARGET  # preview migration from ~/Code/<owner>--<project>
 pro migrate apply TARGET # move the old workspace into ~/Projects
 pro move project SRC DST # move project to area/project
 pro move repo SRC DST    # move repo to another project, optionally renamed
+pro pool [sub]           # named pools of checkouts: l c e d y (see below)
 pro sync HOST [ROOT]     # git-first sync current repo/branch to HOST over ssh
 pro push HOST [ROOT]     # alias for sync
 pro pull HOST [ROOT]     # git-first pull current repo/branch from HOST over ssh
@@ -184,12 +185,80 @@ pro wt s feat-x -x 'tmux new -s {{branch}}'
 to clone fresh from the remote instead. `pro co back` returns to `repos/<repo>`.
 `-x` works on `co c|s` too.
 
+`pro co y [NAME…]` fetches and fast-forwards checkouts from `origin`. With no
+name it syncs the current checkout; a single name syncs that checkout and
+refuses dirty or detached state. Multiple names (or `--all` for every checkout
+in the project) switch to per-checkout reporting: dirty or detached checkouts
+are skipped with a status line and one failure does not block the rest (the
+exit code is nonzero if any checkout failed). `--rebase` falls back to
+rebasing local commits when a fast-forward is not possible; a conflicted
+rebase is aborted and the checkout reverted to its pre-sync state. `pro co Y`
+stays the atomic all-or-nothing batch sync.
+
 `pro back` is the generic form; it returns to the canonical primary repo from
 a primary repo, worktree, or checkout.
 
-When sourcing `shell/pro.zsh`, `pro back`, `pro wt c|s|m|back`, and
-`pro co c|s|back` cd into the result; with `-x` the shell skips the cd and the
-command runs in the target (replacing the wt process).
+When sourcing `shell/pro.zsh`, `pro back`, `pro wt c|s|m|back`,
+`pro co c|s|back`, and `pro pool c|e` cd into the result (for pools: the last
+created member); with `-x` the shell skips the cd and the command runs in the
+target (replacing the wt process).
+
+## Checkout pools
+
+A pool is a named set of checkouts of one repo, kept on a base branch, so a
+clean working copy is always one command away. Pool config lives in
+`project.json` under `repos[].pools[]` (`{name, branch, maxOccupancy,
+maxSize}`); the members are ordinary checkouts named
+`checkouts/<repo>/<pool>-<n>`. Membership is derived from the directory name
+— folder-native, so there is no member registry to drift — and `pro fix`
+preserves pool config when it re-scans repos.
+
+```bash
+pro pool                       # list pools with per-member branch + dirty state
+pro pool c core                # define pool "core" on the current repo
+                               #   -b BRANCH      base branch (default: repo default)
+                               #   --occupancy N  max occupants per member (default 1)
+                               #   --max-size N   soft member cap (default 32)
+                               #   --size N       pre-extend N members
+pro pool e core 2              # clone the next 2 members (prints their paths)
+pro pool y core                # sync members to origin/<base>; see below
+pro pool d core --members      # drop config and trash members (co d safety rails)
+pro pool d core --keep-members # drop config, keep members as ad-hoc checkouts
+```
+
+Like `pro wt` and `pro co`, pool commands are context-relative; qualify with
+`REPO:NAME` in a multi-repo project. Member numbering is monotonic: the next
+member is always `max existing + 1`, and gaps left by deleted members are
+never reused. `pro pool c` refuses a name whose `<pool>-<n>` pattern collides
+with existing checkouts. `--max-size` is a soft limit: extending past it
+succeeds with a loud warning, never a hard failure.
+
+`pro pool y <name>` syncs each member against `origin/<base>` independently:
+dirty members are skipped (`skipped-dirty`), members on any other branch are
+someone's work in progress and are never touched (`skipped-parked`), clean
+members fast-forward (`synced-ff`) or, when they have local commits on the
+base branch, rebase onto origin (`synced-rebase`). A conflicted rebase is
+aborted and the member reverted byte-identical to its pre-sync state
+(`failed-rebase-reverted`). The exit code is nonzero if any member failed;
+every member ends either updated or exactly as it was. `--strict` restores
+atomic all-or-nothing behavior like `pro co Y`: dirty members fail the
+preflight, and any failure rolls earlier members back (parked members are
+still skipped, never touched).
+
+`pro pool ls --porcelain` prints a stable machine format for tooling (hive
+and friends). Each line is tagged with its record type:
+
+```text
+pool	<repo>	<name>	<branch>	<maxOccupancy>	<maxSize>
+member	<repo>	<pool>	<n>	<path>	<branch>	<dirty>	<ahead>	<behind>
+```
+
+`dirty` is `0|1`; `ahead`/`behind` count commits against the last-fetched
+`origin/<branch>` (or `-` when that ref is missing). Listing never fetches.
+
+`pro doctor` validates pool config (slug names, branch, numeric limits,
+duplicates) and flags member directories that are not git repos; a pool with
+zero members is reported as info, not an error.
 
 ## Sync, Pull, and Build
 
