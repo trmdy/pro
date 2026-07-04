@@ -13,6 +13,12 @@ tmpfile() {
   mktemp "${TMPDIR:-/tmp}/pro.XXXXXX"
 }
 
+tmpfile_for() {
+  local target="$1" dir
+  dir=$(dirname "$target")
+  mktemp "$dir/.pro-tmp.XXXXXX"
+}
+
 shell_quote() {
   printf "'"
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
@@ -81,12 +87,18 @@ default_branch_of() {
 # Move a file or directory into $PRO_TRASH_DIR (default ~/.Trash), prefixed
 # and timestamped to keep recoveries straightforward.
 trash_path() {
-  local src="$1" prefix="$2" trash ts dest base
+  local src="$1" prefix="$2" trash ts dest base stem n
   trash="${PRO_TRASH_DIR:-$HOME/.Trash}"
   [ -d "$trash" ] || die "trash dir not found: $trash (use --hard to delete permanently)"
   ts=$(date +%Y%m%d-%H%M%S)
   base=$(basename "$src")
-  dest="$trash/${prefix}-${base}-${ts}"
+  stem="$trash/${prefix}-${base}-${ts}"
+  dest="$stem"
+  if [ -e "$dest" ]; then
+    n=2
+    while [ -e "$stem-$n" ]; do n=$((n + 1)); done
+    dest="$stem-$n"
+  fi
   mv "$src" "$dest"
   printf '%s\n' "$dest"
 }

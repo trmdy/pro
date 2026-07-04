@@ -28,10 +28,6 @@ context_for() {
   printf 'project\t%s\t%s\t%s/%s/%s\n' "$area" "$project" "$root" "$area" "$project"
 }
 
-split_context() {
-  context_for "${1:-$PWD}" | awk -F '\t' '{print $1 "\n" $2 "\n" $3 "\n" $4}'
-}
-
 # Fine-grained context that distinguishes primary repos, worktrees, and
 # checkouts. Returns one of:
 #   root | other | area <area> | project <area> <project>

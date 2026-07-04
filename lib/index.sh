@@ -43,22 +43,25 @@ build_index() {
     return 0
   fi
 
-  tmp=$(tmpfile)
+  tmp=$(tmpfile_for "$index")
   areas_tmp=$(tmpfile)
 
   if find "$root" -mindepth 2 -maxdepth 2 -name area.json \
        -not -path "$root/_*" -not -path "$root/.*" -print -quit 2>/dev/null | grep -q .; then
-    find "$root" -mindepth 2 -maxdepth 2 -name area.json \
+    if ! find "$root" -mindepth 2 -maxdepth 2 -name area.json \
       -not -path "$root/_*" -not -path "$root/.*" -print0 \
       | xargs -0 cat \
-      | jq -s 'map({(.id // ""): .}) | add // {}' >"$areas_tmp"
+      | jq -s 'map({(.id // ""): .}) | add // {}' >"$areas_tmp"; then
+      rm -f "$tmp" "$areas_tmp"
+      die "failed to write $areas_tmp"
+    fi
   else
     printf '{}\n' >"$areas_tmp"
   fi
 
   if find "$root" -mindepth 3 -maxdepth 3 -name project.json \
        -not -path "$root/_*" -not -path "$root/.*" -print -quit 2>/dev/null | grep -q .; then
-    find "$root" -mindepth 3 -maxdepth 3 -name project.json \
+    if ! find "$root" -mindepth 3 -maxdepth 3 -name project.json \
       -not -path "$root/_*" -not -path "$root/.*" -print0 \
       | sort -z \
       | xargs -0 cat \
@@ -78,9 +81,15 @@ build_index() {
               tags: (($A[$p.area // ""].default_tags // []) + ($p.tags // [])),
               repos: ($p.repos // [])
             }
-        ' >"$tmp"
+        ' >"$tmp"; then
+      rm -f "$tmp" "$areas_tmp"
+      die "failed to write $index"
+    fi
   else
-    : >"$tmp"
+    if ! : >"$tmp"; then
+      rm -f "$tmp" "$areas_tmp"
+      die "failed to write $index"
+    fi
   fi
 
   mv "$tmp" "$index"
