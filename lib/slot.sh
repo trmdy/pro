@@ -70,14 +70,19 @@ current_primary_repo_path() {
 # Templates: {{branch}}, {{worktree_path}}, {{path}}.
 # When exec_cmd is non-empty, replaces this process (never returns).
 _finalize_target() {
-  local dir="$1" branch="$2" exec_cmd="$3" expanded
+  local dir="$1" branch="$2" exec_cmd="$3" expanded branch_ref path_ref
   if [ -z "$exec_cmd" ]; then
     printf '%s\n' "$dir"
     return
   fi
+  branch_ref="\"\$PRO_BRANCH\""
+  path_ref="\"\$PRO_TARGET_PATH\""
   expanded="$exec_cmd"
-  expanded="${expanded//\{\{branch\}\}/$branch}"
-  expanded="${expanded//\{\{worktree_path\}\}/$dir}"
-  expanded="${expanded//\{\{path\}\}/$dir}"
-  cd "$dir" && exec sh -c "$expanded"
+  expanded="${expanded//\{\{branch\}\}/$branch_ref}"
+  expanded="${expanded//\{\{worktree_path\}\}/$path_ref}"
+  expanded="${expanded//\{\{path\}\}/$path_ref}"
+  cd "$dir" || die "cannot cd: $dir"
+  export PRO_BRANCH="$branch"
+  export PRO_TARGET_PATH="$dir"
+  exec sh -c "$expanded"
 }

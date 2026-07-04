@@ -624,6 +624,21 @@ rm -f "$probe"
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s exec-c -x "pwd > $probe")
 test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-c"
 
+# Template {{path}} expands to the worktree directory.
+rm -f "$probe"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s exec-c -x "echo {{path}} > $probe")
+test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-c"
+
+# Hostile branch names stay literal in -x templates and cannot inject shell.
+inj_branch="inj''\$(touch\${IFS}pwned)"
+inj_out="$tmp_root/injection-branch.txt"
+rm -f "$inj_out"
+inj_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c inj-safe -b "$inj_branch")
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s inj-safe -x "echo {{branch}} > $inj_out")
+test "$(cat "$inj_out")" = "$inj_branch"
+test ! -e "$inj_wt/pwned"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d inj-safe) >/dev/null
+
 # co c -x runs CMD in the new checkout.
 rm -f "$probe"
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" \
