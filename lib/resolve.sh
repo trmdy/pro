@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Resolve queries like "oss:pro" or "r:pro" to concrete paths and records.
 
 resolve_any() {

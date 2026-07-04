@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Subcommand handlers for the non-slot commands.
 # `pro wt` and `pro co` live in wt.sh and co.sh respectively.
 

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Core utilities: error handling, path helpers, slug validation, git/fs helpers.
 
 die() {

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Map a path inside $PRO_ROOT to a structured context tuple.
 
 # Coarse-grained context: root | area <area> | project <area> <project>.

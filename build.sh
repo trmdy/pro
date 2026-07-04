@@ -6,6 +6,12 @@ cd "$repo_root"
 
 bash -n bin/pro tests/smoke.sh lib/*.sh
 
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -x bin/pro lib/*.sh install.sh build.sh tests/smoke.sh
+else
+  printf 'shellcheck not found; skipping shellcheck\n' >&2
+fi
+
 if command -v zsh >/dev/null 2>&1; then
   zsh -n shell/pro.zsh
 fi

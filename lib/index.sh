@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Build and validate $PRO_ROOT/_system/index.jsonl.
 
 _index_project_file_count() {

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # `pro wt` — manage git worktrees beside a project's repos/.
 # Slot layout: <root>/<area>/<project>/worktrees/<repo>/<name>
 
@@ -107,7 +108,14 @@ cmd_wt_create() {
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt create flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro wt c [REPO:]NAME [-b BRANCH] [-x CMD]"
@@ -147,7 +155,14 @@ cmd_wt_switch() {
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt switch flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro wt s [-c] [REPO:]NAME [-x CMD]"
@@ -178,7 +193,14 @@ cmd_wt_delete() {
       -D|--force-delete-branch) force_del=1; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt delete flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
   [ -n "$arg" ] || die "usage: pro wt d [REPO:]NAME [--force] [--hard] [--no-delete-branch] [-D]"
@@ -286,7 +308,14 @@ cmd_wt_merge() {
       --no-remove) remove=0; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt merge flag: $1" ;;
-      *) [ -z "$arg" ] && arg="$1" || die "too many args"; shift ;;
+      *)
+        if [ -z "$arg" ]; then
+          arg="$1"
+        else
+          die "too many args"
+        fi
+        shift
+        ;;
     esac
   done
 
@@ -390,7 +419,7 @@ cmd_wt_merge_all() {
   local i wt rel repo name primary branch base
   for ((i = 0; i < ${#WTS[@]}; i++)); do
     wt="${WTS[$i]}"
-    rel=${wt#$(root_path)/$AREA/$PROJECT/worktrees/}
+    rel=${wt#"$(root_path)"/"$AREA"/"$PROJECT"/worktrees/}
     repo=${rel%%/*}
     name=${rel#*/}
     primary="$(root_path)/$AREA/$PROJECT/repos/$repo"
@@ -405,11 +434,11 @@ cmd_wt_merge_all() {
     git -C "$primary" show-ref --verify --quiet "refs/heads/$base" \
       || die "refusing: target '$base' missing in $primary"
 
-    wt_primary[$i]="$primary"
-    wt_branch[$i]="$branch"
-    wt_branch_sha[$i]=$(git -C "$wt" rev-parse HEAD)
-    wt_base[$i]="$base"
-    wt_base_sha[$i]=$(git -C "$primary" rev-parse "$base")
+    wt_primary[i]="$primary"
+    wt_branch[i]="$branch"
+    wt_branch_sha[i]=$(git -C "$wt" rev-parse HEAD)
+    wt_base[i]="$base"
+    wt_base_sha[i]=$(git -C "$primary" rev-parse "$base")
   done
 
   # Roll back batches 0..up_to-1 to their snapshot SHAs (worktree + target).

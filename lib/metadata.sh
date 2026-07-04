@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Read/write area.json and project.json, and keep project.repos in sync with disk.
 
 ensure_area() {

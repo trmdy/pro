@@ -6,6 +6,8 @@ _default_remote_root() {
     printf '%s\n' "$PRO_REMOTE_ROOT"
     return
   fi
+  # Intentionally emit a literal remote ~ for later expansion.
+  # shellcheck disable=SC2088
   case "$PRO_ROOT" in
     "$HOME") printf '~\n' ;;
     "$HOME"/*) printf '~/%s\n' "${PRO_ROOT#"$HOME"/}" ;;
@@ -55,7 +57,7 @@ _cleanup_sync_tmp() {
   rm -f "$bundle"
   [ -z "$remote_out" ] || rm -f "$remote_out"
   if [ -n "$remote_tmp" ]; then
-    # shellcheck disable=SC2029
+    # shellcheck disable=SC2029 # The remote rm command must be expanded locally before ssh.
     ssh "$host" "rm -f $(shell_quote "$remote_tmp")" >/dev/null 2>&1 || true
   fi
 }
@@ -146,6 +148,7 @@ PRO_SYNC_ORIGIN=$(shell_quote "$origin") \
 PRO_SYNC_HEAD=$(shell_quote "$head") sh -s"
 
   remote_out=$(tmpfile)
+  # shellcheck disable=SC2029 # The locally assembled remote command is intentionally passed to ssh.
   if ! ssh "$host" "$remote_cmd" >"$remote_out" <<'REMOTE'
 set -eu
 
@@ -227,6 +230,7 @@ REMOTE
   rm -f "$remote_out"
 
   rm -f "$bundle"
+  # shellcheck disable=SC2029 # The remote rm command must be expanded locally before ssh.
   ssh "$host" "rm -f $(shell_quote "$remote_tmp")" >/dev/null 2>&1 || true
   trap - EXIT HUP INT TERM
 
@@ -295,6 +299,7 @@ PRO_PULL_REPO=$(shell_quote "$repo") \
 PRO_PULL_BRANCH=$(shell_quote "$branch") sh -s"
 
   remote_out=$(tmpfile)
+  # shellcheck disable=SC2029 # The locally assembled remote command is intentionally passed to ssh.
   if ! ssh "$host" "$remote_cmd" >"$remote_out" <<'REMOTE'
 set -eu
 
@@ -355,6 +360,7 @@ REMOTE
   git -C "$repo_dir" reset --hard -q "$fetched"
 
   rm -f "$bundle"
+  # shellcheck disable=SC2029 # The remote rm command must be expanded locally before ssh.
   ssh "$host" "rm -f $(shell_quote "$remote_tmp")" >/dev/null 2>&1 || true
   trap - EXIT HUP INT TERM
 

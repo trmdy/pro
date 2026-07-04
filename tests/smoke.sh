@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Existing smoke assertions use bare negated commands and a few setup variables;
+# LAB-154 replaces them with harness helpers.
+# shellcheck disable=SC2251,SC2010,SC2034
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd -P)

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Smart build detection for the current git repo, plus remote build support.
 
 _build_die() {
@@ -213,6 +214,7 @@ _remote_smart_build() {
     declare -f _run_smart_build
   )"
   remote_cmd="PRO_BUILD_DIR=$(shell_quote "$repo") bash -s"
+  # shellcheck disable=SC2029,SC2087 # Local function definitions are intentionally expanded into the remote bash session.
   ssh "$host" "$remote_cmd" <<EOF
 $funcs
 export PATH="\$HOME/.cargo/bin:\$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH"

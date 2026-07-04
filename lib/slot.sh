@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Helpers shared by the worktree (wt) and checkout (co) command families.
 # A "slot" is one entry under <project>/worktrees/<repo>/ or <project>/checkouts/<repo>/.
 

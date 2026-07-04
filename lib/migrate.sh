@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Inspect legacy ~/Code/owner--project workspaces and build a migration plan.
 
 resolve_old_workspace() {
