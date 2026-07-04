@@ -45,7 +45,7 @@ is_slug() {
   case "$1" in
     _*|.*|''|*-|-* ) return 1 ;;
   esac
-  printf '%s\n' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]*$'
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]]
 }
 
 pretty_name() {
@@ -58,8 +58,13 @@ pretty_name() {
 }
 
 root_path() {
+  if [ -n "${_PRO_ROOT_RESOLVED:-}" ]; then
+    printf '%s\n' "$_PRO_ROOT_RESOLVED"
+    return
+  fi
   mkdir -p "$PRO_ROOT"
-  (cd "$PRO_ROOT" && pwd -P)
+  _PRO_ROOT_RESOLVED=$(cd "$PRO_ROOT" && pwd -P)
+  printf '%s\n' "$_PRO_ROOT_RESOLVED"
 }
 
 code_root() {

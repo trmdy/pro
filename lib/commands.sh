@@ -2,18 +2,16 @@
 # `pro wt` and `pro co` live in wt.sh and co.sh respectively.
 
 cmd_init() {
-  local target="${1:-$PWD}" kind area project project_dir
-  kind=$(context_for "$target" | awk -F '\t' '{print $1}')
+  local target="${1:-$PWD}" ctx kind area project project_dir
+  ctx=$(context_for "$target")
+  IFS=$'\t' read -r kind area project project_dir <<<"$ctx" || true
   case "$kind" in
     root) die "run pro init inside an area or project folder" ;;
     area)
-      area=$(context_for "$target" | awk -F '\t' '{print $2}')
       ensure_area "$area"
       printf '%s\n' "$(root_path)/$area"
       ;;
     project)
-      area=$(context_for "$target" | awk -F '\t' '{print $2}')
-      project=$(context_for "$target" | awk -F '\t' '{print $3}')
       project_dir=$(root_path)/$area/$project
       ensure_project "$area" "$project"
       printf '%s\n' "$project_dir"
@@ -24,7 +22,7 @@ cmd_init() {
 cmd_fix() {
   local target="${1:-$PWD}" ctx kind area project root area_dir child child_name
   ctx=$(context_for "$target")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind area project _ <<<"$ctx" || true
   root=$(root_path)
   case "$kind" in
     root)
@@ -33,7 +31,6 @@ cmd_fix() {
       done
       ;;
     area)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
       ensure_area "$area"
       area_dir="$root/$area"
       find "$area_dir" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r child; do
@@ -45,8 +42,6 @@ cmd_fix() {
       printf '%s\n' "$area_dir"
       ;;
     project)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       refresh_project_repos "$area" "$project"
       printf '%s\n' "$root/$area/$project"
       ;;
@@ -171,8 +166,17 @@ cmd_path() {
 
   query="${1:-}"
   if [ -z "$query" ]; then
+    local ctx kind f2 f3 f4 current_path
     [ -z "$scope" ] || die "scope flag requires a query"
-    context_for "$PWD" | awk -F '\t' '{print $NF}'
+    ctx=$(context_for "$PWD")
+    IFS=$'\t' read -r kind f2 f3 f4 <<<"$ctx" || true
+    case "$kind" in
+      root) current_path="$f2" ;;
+      area) current_path="$f3" ;;
+      project) current_path="$f4" ;;
+      *) die "cannot resolve current path" ;;
+    esac
+    printf '%s\n' "$current_path"
     return
   fi
 
@@ -220,7 +224,11 @@ cmd_mk() {
       name="${2:-}"
       [ -n "$name" ] || die "usage: pro mk project <name>"
       ctx=$(context_for "$PWD")
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{if ($1 == "area" || $1 == "project") print $2}')
+      IFS=$'\t' read -r ctx_kind area _ <<<"$ctx" || true
+      case "$ctx_kind" in
+        area|project) ;;
+        *) area="" ;;
+      esac
       [ -n "$area" ] || die "run inside an area to create a project"
       ensure_project "$area" "$name"
       printf '%s\n' "$(root_path)/$area/$name"
@@ -232,13 +240,12 @@ cmd_mk() {
     *)
       [ -n "$kind" ] || die "usage: pro mk <name> | pro mk area|project|repo <name>"
       ctx=$(context_for "$PWD")
-      ctx_kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      IFS=$'\t' read -r ctx_kind area _ <<<"$ctx" || true
       case "$ctx_kind" in
         project)
           cmd_mk_repo "$@"
           ;;
         area)
-          area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
           ensure_project "$area" "$kind"
           printf '%s\n' "$(root_path)/$area/$kind"
           ;;
@@ -284,10 +291,8 @@ cmd_mk_repo() {
     *)
       name="$arg"
       ctx=$(context_for "$PWD")
-      kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      IFS=$'\t' read -r kind area project _ <<<"$ctx" || true
       [ "$kind" = project ] || die "run inside a project, or use [AREA:]PROJECT:NAME"
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       ;;
   esac
 
@@ -316,7 +321,7 @@ cmd_doctor() {
   local target="${1:-$(root_path)}" root ctx kind found=0 projects_tmp dir area project project_dir file id expected repos_dir repo_name repo_path repo_dir repo_rel
   root=$(root_path)
   ctx=$(context_for "$target")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind area project project_dir <<<"$ctx" || true
   projects_tmp=$(tmpfile)
 
   case "$kind" in
@@ -341,8 +346,7 @@ cmd_doctor() {
       done < <(find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort)
       ;;
     area)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      dir=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      dir="$project"
       file="$dir/area.json"
       if [ ! -f "$file" ]; then
         printf 'missing area.json\t%s\n' "$dir"
@@ -360,7 +364,6 @@ cmd_doctor() {
       find "$dir" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort >>"$projects_tmp"
       ;;
     project)
-      project_dir=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
       printf '%s\n' "$project_dir" >>"$projects_tmp"
       ;;
   esac
@@ -501,8 +504,7 @@ cmd_move_project() {
   old_area=$(printf '%s\n' "$record" | jq -r '.area')
   old_id=$(printf '%s\n' "$record" | jq -r '.id')
   parsed=$(parse_project_dest "$dest" "$old_area")
-  new_area=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $1}')
-  new_project=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $2}')
+  IFS=$'\t' read -r new_area new_project <<<"$parsed" || true
   new_path="$(root_path)/$new_area/$new_project"
 
   [ "$src_path" != "$new_path" ] || die "source and destination are the same"
@@ -543,10 +545,7 @@ cmd_move_repo() {
   src_project=$(printf '%s\n' "$record" | jq -r '.project')
   src_name=$(printf '%s\n' "$record" | jq -r '.name')
   parsed=$(parse_repo_dest "$dest" "$src_name")
-  dest_project_path=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $1}')
-  dest_name=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $2}')
-  dest_area=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $3}')
-  dest_project=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r dest_project_path dest_name dest_area dest_project <<<"$parsed" || true
   dest_path="$dest_project_path/repos/$dest_name"
 
   [ "$src_path" != "$dest_path" ] || die "source and destination are the same"

@@ -71,17 +71,12 @@ _maybe_delete_branch() {
 cmd_wt_list() {
   local ctx kind area project repo
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind area project repo _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-      repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
       _wt_list_repo "$area" "$project" "$repo"
       ;;
     project)
-      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       project_repo_names "$(root_path)/$area/$project" | while IFS= read -r repo; do
         [ -n "$repo" ] || continue
         _wt_list_repo "$area" "$project" "$repo"
@@ -119,10 +114,7 @@ cmd_wt_create() {
 
   local target area project repo name primary wt_dir branch_name
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
 
   primary="$(root_path)/$area/$project/repos/$repo"
   wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
@@ -162,10 +154,7 @@ cmd_wt_switch() {
 
   local target area project repo name wt_dir branch_name
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
   wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
 
   if [ ! -d "$wt_dir" ]; then
@@ -196,10 +185,7 @@ cmd_wt_delete() {
 
   local target area project repo name primary wt_dir branch base ahead trashed
   target=$(resolve_slot_target "$arg")
-  area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-  project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-  repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-  name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+  IFS=$'\t' read -r area project repo name <<<"$target" || true
   primary="$(root_path)/$area/$project/repos/$repo"
   wt_dir=$(_wt_dir "$area" "$project" "$repo" "$name")
   [ -d "$wt_dir" ] || die "worktree not found: $wt_dir"
@@ -307,18 +293,11 @@ cmd_wt_merge() {
   local area project repo name target ctx kind
   if [ -n "$arg" ]; then
     target=$(resolve_slot_target "$arg")
-    area=$(printf '%s\n' "$target" | awk -F '\t' '{print $1}')
-    project=$(printf '%s\n' "$target" | awk -F '\t' '{print $2}')
-    repo=$(printf '%s\n' "$target" | awk -F '\t' '{print $3}')
-    name=$(printf '%s\n' "$target" | awk -F '\t' '{print $4}')
+    IFS=$'\t' read -r area project repo name <<<"$target" || true
   else
     ctx=$(repo_context_for "$PWD")
-    kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+    IFS=$'\t' read -r kind area project repo name <<<"$ctx" || true
     [ "$kind" = worktree ] || die "no worktree specified; run inside a worktree or pass NAME"
-    area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-    project=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
-    repo=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
-    name=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $5}')
   fi
 
   local primary wt_dir wt_branch base base_sha target_wt final
@@ -366,15 +345,11 @@ cmd_wt_merge() {
 _wt_collect_in_project() {
   local ctx kind wt_base repo_dir wt_dir rel
   ctx=$(repo_context_for "$PWD")
-  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  IFS=$'\t' read -r kind AREA PROJECT _ <<<"$ctx" || true
   case "$kind" in
     primary|worktree|checkout)
-      AREA=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      PROJECT=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       ;;
     project)
-      AREA=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
-      PROJECT=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
       ;;
     *) die "run inside a project, primary repo, worktree, or checkout" ;;
   esac
@@ -506,7 +481,7 @@ cmd_wt() {
     "")
       local ctx kind
       ctx=$(repo_context_for "$PWD")
-      kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+      IFS=$'\t' read -r kind _ <<<"$ctx" || true
       case "$kind" in
         primary|worktree|checkout|project) cmd_wt_list ;;
         *) cmd_wt_help ;;

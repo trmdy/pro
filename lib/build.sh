@@ -194,8 +194,7 @@ cmd_build() {
   fi
 
   remote_info=$(_parse_ssh_target "$target" "$remote_root")
-  host=$(printf '%s\n' "$remote_info" | awk -F '\t' '{print $1}')
-  resolved_remote_root=$(printf '%s\n' "$remote_info" | awk -F '\t' '{print $2}')
+  IFS=$'\t' read -r host resolved_remote_root <<<"$remote_info" || true
 
   remote_repo=$(cmd_sync "$host" "$resolved_remote_root")
   _remote_smart_build "$host" "$remote_repo"
