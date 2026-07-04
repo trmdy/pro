@@ -168,11 +168,6 @@ write_migrated_project_json() {
   mv "$tmp" "$file"
 }
 
-project_repo_count() {
-  local project_dir="$1"
-  jq -r '.repos | length' "$project_dir/project.json" 2>/dev/null
-}
-
 project_repo_names() {
   local project_dir="$1"
   jq -r '.repos[].name' "$project_dir/project.json" 2>/dev/null

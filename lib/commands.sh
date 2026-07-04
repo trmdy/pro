@@ -493,12 +493,11 @@ cmd_move() {
 }
 
 cmd_move_project() {
-  local src="${1:-}" dest="${2:-}" record src_path old_area old_project parsed new_area new_project new_path old_id tmp
+  local src="${1:-}" dest="${2:-}" record src_path old_area parsed new_area new_project new_path old_id tmp
   [ -n "$src" ] && [ -n "$dest" ] || die "usage: pro move project SRC DST"
   record=$(project_record_for "$src")
   src_path=$(printf '%s\n' "$record" | jq -r '.path')
   old_area=$(printf '%s\n' "$record" | jq -r '.area')
-  old_project=$(printf '%s\n' "$record" | jq -r '.project')
   old_id=$(printf '%s\n' "$record" | jq -r '.id')
   parsed=$(parse_project_dest "$dest" "$old_area")
   new_area=$(printf '%s\n' "$parsed" | awk -F '\t' '{print $1}')
