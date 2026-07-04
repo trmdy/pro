@@ -755,4 +755,35 @@ if grep -F -q "$doctor_b" "$doctor_log"; then
   exit 1
 fi
 
+fake_date_bin="$tmp_root/fake-date-bin"
+mkdir -p "$fake_date_bin"
+cat >"$fake_date_bin/date" <<'SH'
+#!/usr/bin/env sh
+if [ "${1:-}" = "+%Y%m%d-%H%M%S" ]; then
+  printf '20000101-000000\n'
+else
+  /bin/date "$@"
+fi
+SH
+chmod +x "$fake_date_bin/date"
+
+trash_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c trash-collision)
+(cd "$tmp_root/lab/wtdemo/repos/main" && \
+  PATH="$fake_date_bin:$PATH" \
+  PRO_TRASH_DIR="$trash" \
+  PRO_ROOT="$tmp_root" \
+  "$pro_bin" wt d trash-collision) >/dev/null
+test ! -d "$trash_wt"
+trash_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c trash-collision)
+(cd "$tmp_root/lab/wtdemo/repos/main" && \
+  PATH="$fake_date_bin:$PATH" \
+  PRO_TRASH_DIR="$trash" \
+  PRO_ROOT="$tmp_root" \
+  "$pro_bin" wt d trash-collision) >/dev/null
+test ! -d "$trash_wt"
+trash_stem="$trash/wt-wtdemo-main-trash-collision-trash-collision-20000101-000000"
+test -d "$trash_stem"
+test -d "$trash_stem-2"
+test ! -e "$trash_stem/trash-collision"
+
 printf 'ok\n'
