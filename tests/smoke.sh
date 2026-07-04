@@ -315,6 +315,7 @@ test "$(git -C "$remote_root/net/syncdemo/repos/main" rev-parse HEAD)" = "$(git 
 
 colon_sync_out=$(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" sync "fake:$remote_root")
 test "$colon_sync_out" = "$remote_root/net/syncdemo/repos/main"
+test -z "$(git -C "$remote_root/net/syncdemo/repos/main" for-each-ref --format='%(refname)' refs/remotes/pro-sync)"
 test -z "$(find "$fake_ssh_tmp" -name 'pro-sync.*' -print)"
 
 printf 'dirty\n' >"$sync_repo/dirty.txt"
@@ -356,6 +357,7 @@ pull_out=$(cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_
 test "$pull_out" = "$sync_repo"
 test "$(cat "$sync_repo/file.txt")" = "three"
 test "$(git -C "$sync_repo" rev-parse HEAD)" = "$(git -C "$remote_root/net/syncdemo/repos/main" rev-parse HEAD)"
+test -z "$(git -C "$sync_repo" for-each-ref --format='%(refname)' refs/remotes/pro-pull)"
 
 printf 'dirty-local\n' >"$sync_repo/dirty-local.txt"
 ! (cd "$sync_repo" && PATH="$fake_bin:$PATH" PRO_ROOT="$tmp_root" "$pro_bin" pull fake "$remote_root") >/dev/null 2>&1

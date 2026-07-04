@@ -211,6 +211,7 @@ else
   git -C "$repo_dir" fetch --quiet "$bundle" "refs/heads/$branch:refs/remotes/pro-sync/$branch"
   fetched=$(git -C "$repo_dir" rev-parse "refs/remotes/pro-sync/$branch")
   [ "$fetched" = "$head" ] || die "bundle head mismatch for $branch"
+  git -C "$repo_dir" update-ref -d "refs/remotes/pro-sync/$branch"
 
   if git -C "$repo_dir" show-ref --verify --quiet "refs/heads/$branch"; then
     git -C "$repo_dir" merge-base --is-ancestor "refs/heads/$branch" "$fetched" \
@@ -360,6 +361,7 @@ REMOTE
   git -C "$repo_dir" fetch --quiet "$bundle" "+refs/heads/$branch:refs/remotes/pro-pull/$branch"
   fetched=$(git -C "$repo_dir" rev-parse "refs/remotes/pro-pull/$branch")
   [ "$fetched" = "$remote_head" ] || die "bundle head mismatch for $branch"
+  git -C "$repo_dir" update-ref -d "refs/remotes/pro-pull/$branch"
   git -C "$repo_dir" merge-base --is-ancestor "$local_head" "$fetched" \
     || die "local branch '$branch' is not an ancestor of remote '$branch'"
   git -C "$repo_dir" update-ref "refs/heads/$branch" "$fetched"
