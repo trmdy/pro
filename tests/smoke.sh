@@ -707,4 +707,52 @@ case "$atomic_tmp" in
 esac
 rm -f "$atomic_tmp"
 
+doctor_root="$tmp_root/doctor-root"
+doctor_a="$doctor_root/doctor-a"
+doctor_b="$doctor_root/doctor-b"
+mkdir -p "$doctor_a/missing/repos/vanish" "$doctor_b/mismatch/repos/ok"
+git -C "$doctor_a/missing/repos/vanish" init -q -b main
+git -C "$doctor_b/mismatch/repos/ok" init -q -b main
+PRO_ROOT="$doctor_root" "$pro_bin" init "$doctor_a" >/dev/null
+PRO_ROOT="$doctor_root" "$pro_bin" init "$doctor_a/missing" >/dev/null
+PRO_ROOT="$doctor_root" "$pro_bin" fix "$doctor_a/missing" >/dev/null
+PRO_ROOT="$doctor_root" "$pro_bin" init "$doctor_b" >/dev/null
+PRO_ROOT="$doctor_root" "$pro_bin" init "$doctor_b/mismatch" >/dev/null
+PRO_ROOT="$doctor_root" "$pro_bin" fix "$doctor_b/mismatch" >/dev/null
+doctor_healthy=$(PRO_ROOT="$doctor_root" "$pro_bin" doctor)
+test -z "$doctor_healthy"
+
+rm -rf "$doctor_a/missing/repos/vanish"
+mkdir -p "$doctor_a/missing/repos/ghost"
+git -C "$doctor_a/missing/repos/ghost" init -q -b main
+doctor_log="$tmp_root/doctor.log"
+if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a" >"$doctor_log"; then
+  printf 'doctor accepted broken area\n' >&2
+  exit 1
+fi
+grep -F -q $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log"
+grep -F -q $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log"
+
+jq '.id = "wrong-area"' "$doctor_b/area.json" >"$doctor_b/area.tmp"
+mv "$doctor_b/area.tmp" "$doctor_b/area.json"
+jq '.id = "doctor-b/wrong-project"' "$doctor_b/mismatch/project.json" >"$doctor_b/mismatch/project.tmp"
+mv "$doctor_b/mismatch/project.tmp" "$doctor_b/mismatch/project.json"
+if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_b" >"$doctor_log"; then
+  printf 'doctor accepted mismatched ids\n' >&2
+  exit 1
+fi
+grep -F -q $'area id mismatch\t'"$doctor_b/area.json" "$doctor_log"
+grep -F -q $'project id mismatch\t'"$doctor_b/mismatch/project.json" "$doctor_log"
+
+if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a" >"$doctor_log"; then
+  printf 'doctor accepted broken scoped area\n' >&2
+  exit 1
+fi
+grep -F -q $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log"
+grep -F -q $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log"
+if grep -F -q "$doctor_b" "$doctor_log"; then
+  printf 'doctor area scope leaked outside target\n' >&2
+  exit 1
+fi
+
 printf 'ok\n'

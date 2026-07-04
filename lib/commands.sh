@@ -312,27 +312,115 @@ cmd_mk_repo() {
 }
 
 cmd_doctor() {
-  local target="${1:-$(root_path)}" root found=0 dir area project
+  local target="${1:-$(root_path)}" root ctx kind found=0 projects_tmp dir area project project_dir file id expected repos_dir repo_name repo_path repo_dir repo_rel
   root=$(root_path)
-  abspath "$target" >/dev/null
-  find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r dir; do
-    area=$(basename "$dir")
-    if [ ! -f "$dir/area.json" ]; then
-      printf 'missing area.json\t%s\n' "$dir"
+  ctx=$(context_for "$target")
+  kind=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $1}')
+  projects_tmp=$(tmpfile)
+
+  case "$kind" in
+    root)
+      while IFS= read -r dir; do
+        area=$(basename "$dir")
+        file="$dir/area.json"
+        if [ ! -f "$file" ]; then
+          printf 'missing area.json\t%s\n' "$dir"
+          found=1
+        elif ! jq empty "$file" >/dev/null 2>&1; then
+          printf 'invalid area.json\t%s\n' "$file"
+          found=1
+        else
+          id=$(jq -r '.id // empty' "$file")
+          if [ "$id" != "$area" ]; then
+            printf 'area id mismatch\t%s\n' "$file"
+            found=1
+          fi
+        fi
+        find "$dir" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort >>"$projects_tmp"
+      done < <(find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort)
+      ;;
+    area)
+      area=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $2}')
+      dir=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $3}')
+      file="$dir/area.json"
+      if [ ! -f "$file" ]; then
+        printf 'missing area.json\t%s\n' "$dir"
+        found=1
+      elif ! jq empty "$file" >/dev/null 2>&1; then
+        printf 'invalid area.json\t%s\n' "$file"
+        found=1
+      else
+        id=$(jq -r '.id // empty' "$file")
+        if [ "$id" != "$area" ]; then
+          printf 'area id mismatch\t%s\n' "$file"
+          found=1
+        fi
+      fi
+      find "$dir" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort >>"$projects_tmp"
+      ;;
+    project)
+      project_dir=$(printf '%s\n' "$ctx" | awk -F '\t' '{print $4}')
+      printf '%s\n' "$project_dir" >>"$projects_tmp"
+      ;;
+  esac
+
+  while IFS= read -r project_dir; do
+    [ -n "$project_dir" ] || continue
+    case "$(basename "$project_dir")" in repos) continue ;; esac
+
+    area=$(basename "$(dirname "$project_dir")")
+    project=$(basename "$project_dir")
+    file="$project_dir/project.json"
+    repos_dir="$project_dir/repos"
+    expected="$area/$project"
+
+    if [ ! -f "$file" ]; then
+      printf 'missing project.json\t%s\n' "$project_dir"
       found=1
-    elif ! jq empty "$dir/area.json" >/dev/null 2>&1; then
-      printf 'invalid area.json\t%s\n' "$dir/area.json"
+      continue
+    elif ! jq empty "$file" >/dev/null 2>&1; then
+      printf 'invalid project.json\t%s\n' "$file"
+      found=1
+      continue
+    fi
+
+    id=$(jq -r '.id // empty' "$file")
+    if [ "$id" != "$expected" ]; then
+      printf 'project id mismatch\t%s\n' "$file"
       found=1
     fi
-    find "$dir" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r project; do
-      case "$(basename "$project")" in repos) continue ;; esac
-      if [ ! -f "$project/project.json" ]; then
-        printf 'missing project.json\t%s\n' "$project"
-      elif ! jq empty "$project/project.json" >/dev/null 2>&1; then
-        printf 'invalid project.json\t%s\n' "$project/project.json"
+
+    while IFS=$'\t' read -r repo_name repo_path; do
+      if [ -n "$repo_path" ]; then
+        case "$repo_path" in
+          /*) repo_dir="$repo_path" ;;
+          *) repo_dir="$project_dir/$repo_path" ;;
+        esac
+      else
+        repo_dir="$repos_dir/$repo_name"
       fi
-    done
-  done
+      if [ ! -d "$repo_dir" ]; then
+        printf 'missing repo\t%s\n' "$repo_dir"
+        found=1
+      fi
+    done < <(jq -r '.repos[]? | [(.name // ""), (.path // "")] | @tsv' "$file")
+
+    if [ -d "$repos_dir" ]; then
+      while IFS= read -r repo_dir; do
+        if git -C "$repo_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          repo_name=$(basename "$repo_dir")
+          repo_rel="repos/$repo_name"
+          if ! jq -e --arg name "$repo_name" --arg path "$repo_rel" 'any(.repos[]?; (.name == $name) or (.path == $path))' "$file" >/dev/null; then
+            printf 'unregistered repo\t%s\n' "$repo_dir"
+            found=1
+          fi
+        fi
+      done < <(find "$repos_dir" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort)
+    fi
+  done <"$projects_tmp"
+
+  rm -f "$projects_tmp"
+  return "$found"
 }
 
 cmd_migrate() {
