@@ -376,6 +376,21 @@ PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" index --refresh >/dev/null
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped)" = "$tmp_root/tools/box/repos/dropped"
 
+# pro tmp ls sorts by mtime newest-first and includes an age column.
+tmp_ls_base="$tmp_root/tmp-ls"
+mkdir -p "$tmp_ls_base/older" "$tmp_ls_base/newer"
+touch -t 202001010000.00 "$tmp_ls_base/older"
+touch -t 202101010000.00 "$tmp_ls_base/newer"
+tmp_ls_out=$(PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp ls)
+test "$(printf '%s\n' "$tmp_ls_out" | sed -n '1p' | cut -f1)" = "newer"
+test "$(printf '%s\n' "$tmp_ls_out" | sed -n '2p' | cut -f1)" = "older"
+printf '%s\n' "$tmp_ls_out" | awk -F '\t' '
+  BEGIN { ok = 1 }
+  NF != 2 { ok = 0 }
+  $2 !~ /^(<1m|[0-9]+[mhd])$/ { ok = 0 }
+  END { exit ok && NR == 2 ? 0 : 1 }
+'
+
 # ----- pro wt / pro co -----
 
 # Set up a project + primary with an initial commit so worktrees/clones work.
