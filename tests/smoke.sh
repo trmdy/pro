@@ -696,4 +696,15 @@ test "$(git -C "$sa1" rev-parse HEAD)" = "$sa1_before"
 test "$(git -C "$sa2" rev-parse HEAD)" = "$sa2_diverged"
 test "$(git -C "$sy"  rev-parse HEAD)" = "$sy_before"
 
+# ----- core metadata / doctor -----
+
+atomic_dir="$tmp_root/atomic"
+mkdir -p "$atomic_dir"
+atomic_tmp=$(bash -c '. "$1"; tmpfile_for "$2"' sh "$repo_root/lib/core.sh" "$atomic_dir/project.json")
+case "$atomic_tmp" in
+  "$atomic_dir/.pro-tmp."*) ;;
+  *) printf 'tmpfile_for used wrong directory: %s\n' "$atomic_tmp" >&2; exit 1 ;;
+esac
+rm -f "$atomic_tmp"
+
 printf 'ok\n'

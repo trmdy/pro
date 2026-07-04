@@ -13,6 +13,12 @@ tmpfile() {
   mktemp "${TMPDIR:-/tmp}/pro.XXXXXX"
 }
 
+tmpfile_for() {
+  local target="$1" dir
+  dir=$(dirname "$target")
+  mktemp "$dir/.pro-tmp.XXXXXX"
+}
+
 shell_quote() {
   printf "'"
   printf '%s' "$1" | sed "s/'/'\\\\''/g"

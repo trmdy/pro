@@ -423,13 +423,16 @@ cmd_move_project() {
   mkdir -p "$(dirname "$new_path")"
   mv "$src_path" "$new_path"
 
-  tmp=$(tmpfile)
-  jq --arg id "$new_area/$new_project" --arg area "$new_area" --arg project "$new_project" --arg old "$old_id" '
+  tmp=$(tmpfile_for "$new_path/project.json")
+  if ! jq --arg id "$new_area/$new_project" --arg area "$new_area" --arg project "$new_project" --arg old "$old_id" '
     .id = $id
     | .area = $area
     | .project = $project
     | .legacy_ids = (((.legacy_ids // []) + [$old]) | unique)
-  ' "$new_path/project.json" >"$tmp"
+  ' "$new_path/project.json" >"$tmp"; then
+    rm -f "$tmp"
+    die "failed to write $new_path/project.json"
+  fi
   mv "$tmp" "$new_path/project.json"
   refresh_project_repos "$new_area" "$new_project"
   build_index --quiet
