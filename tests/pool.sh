@@ -83,15 +83,38 @@ test -d "$proj/checkouts/main/tiny-3"
 t_group "porcelain"
 
 porc=$(cd "$proj" && PRO_ROOT="$tmp_root" "$pro_bin" pool ls --porcelain)
-porc_expected="pool	main	core	main	1	32
+porc_expected="pool	main	core	main	1	32	-
 member	main	core	2	$proj/checkouts/main/core-2	main	0	0	0
 member	main	core	3	$proj/checkouts/main/core-3	main	0	0	0
 member	main	core	4	$proj/checkouts/main/core-4	main	0	0	0
-pool	main	tiny	main	1	2
+pool	main	tiny	main	1	2	-
 member	main	tiny	1	$proj/checkouts/main/tiny-1	main	0	0	0
 member	main	tiny	2	$proj/checkouts/main/tiny-2	main	0	0	0
 member	main	tiny	3	$proj/checkouts/main/tiny-3	main	0	0	0"
 assert_eq "$porc_expected" "$porc" "porcelain format is stable"
+
+t_group "min-free (advisory)"
+
+(cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool c warm --min-free 2) >/dev/null 2>&1
+assert_eq "2" "$(jq -r '.repos[0].pools[] | select(.name == "warm") | .minFree' "$proj/project.json")" \
+  "min-free persisted in project.json"
+porc=$(cd "$proj" && PRO_ROOT="$tmp_root" "$pro_bin" pool ls --porcelain)
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
+printf '%s\n' "$porc" | grep -q $'pool\tmain\twarm\tmain\t1\t32\t2' \
+  || _t_fail "porcelain carries minFree column"
+
+# --min-free 0 means unset: key omitted, porcelain prints '-'.
+(cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool c cold --min-free 0) >/dev/null 2>&1
+assert_eq "null" "$(jq -r '.repos[0].pools[] | select(.name == "cold") | .minFree' "$proj/project.json")" \
+  "min-free 0 is not stored"
+porc=$(cd "$proj" && PRO_ROOT="$tmp_root" "$pro_bin" pool ls --porcelain)
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
+printf '%s\n' "$porc" | grep -q $'pool\tmain\tcold\tmain\t1\t32\t-' \
+  || _t_fail "unset minFree prints '-'"
+
+assert_fails_in "min-free rejects non-integers" "$primary" env PRO_ROOT="$tmp_root" "$pro_bin" pool c badminfree --min-free x
+(cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d warm) >/dev/null 2>&1
+(cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d cold) >/dev/null 2>&1
 
 # Dirty flag flips to 1.
 printf 'dirt\n' >"$proj/checkouts/main/core-2/untracked.txt"
@@ -348,6 +371,17 @@ if PRO_ROOT="$tmp_root" "$pro_bin" doctor "$proj" >"$doctor_log"; then
 fi
 assert_grep "duplicate pool" "$doctor_log" "doctor reports duplicate pool"
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d dr) >/dev/null 2>&1
+
+# Hand-edited zero/garbage minFree is flagged ('-'/absent and positives are fine).
+jq '.repos[0].pools += [{name: "mf", branch: "main", maxOccupancy: 1, maxSize: 32, minFree: 0}]' \
+  "$proj/project.json" >"$proj/project.tmp"
+mv "$proj/project.tmp" "$proj/project.json"
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
+if PRO_ROOT="$tmp_root" "$pro_bin" doctor "$proj" >"$doctor_log"; then
+  _t_fail "doctor rejects invalid minFree"
+fi
+assert_grep "invalid pool minFree" "$doctor_log" "doctor reports invalid minFree"
+(cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d mf) >/dev/null 2>&1
 PRO_ROOT="$tmp_root" "$pro_bin" doctor "$proj" >"$doctor_log"
 
 t_done

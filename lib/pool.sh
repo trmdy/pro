@@ -15,13 +15,17 @@ Usage:
   pro pool l|ls|list           List pools (name, branch, per-member branch+dirty)
                                  --porcelain  stable machine format:
                                    pool TSV:   pool <repo> <name> <branch>
-                                               <maxOccupancy> <maxSize>
+                                               <maxOccupancy> <maxSize> <minFree>
+                                               (minFree is '-' when unset)
                                    member TSV: member <repo> <pool> <n> <path>
                                                <branch> <dirty> <ahead> <behind>
   pro pool c|create <name>     Define pool <name> on the current repo
                                  -b BRANCH      base branch (default: repo default)
                                  --occupancy N  max occupants per member (default 1)
                                  --max-size N   soft member cap (default 32)
+                                 --min-free N   advisory free-member floor (hive's
+                                                daemon pre-extends below it; 0/unset
+                                                disables)
                                  --size N       pre-extend N members
   pro pool e|extend <name> [N] Clone the next N members (default 1) from the
                                  primary (exactly `pro co c`), check out the
@@ -168,7 +172,7 @@ cmd_pool_list() {
 
 _pool_list_repo() {
   local area="$1" project="$2" repo="$3" porcelain="$4"
-  local record name branch occ max members count n path mbranch dirty state ahead behind
+  local record name branch occ max minfree members count n path mbranch dirty state ahead behind
   _pool_records "$area" "$project" "$repo" | while IFS= read -r record; do
     [ -n "$record" ] || continue
     name=$(printf '%s\n' "$record" | jq -r '.name // empty')
@@ -176,11 +180,13 @@ _pool_list_repo() {
     branch=$(printf '%s\n' "$record" | jq -r '.branch // empty')
     occ=$(printf '%s\n' "$record" | jq -r '.maxOccupancy // 1')
     max=$(printf '%s\n' "$record" | jq -r '.maxSize // 32')
+    # minFree is optional/advisory (consumed by hive's daemon); '-' when unset.
+    minfree=$(printf '%s\n' "$record" | jq -r '.minFree // empty')
     members=$(_pool_members "$area" "$project" "$repo" "$name")
     count=0
     [ -z "$members" ] || count=$(printf '%s\n' "$members" | wc -l | tr -d ' ')
     if [ "$porcelain" -eq 1 ]; then
-      printf 'pool\t%s\t%s\t%s\t%s\t%s\n' "$repo" "$name" "$branch" "$occ" "$max"
+      printf 'pool\t%s\t%s\t%s\t%s\t%s\t%s\n' "$repo" "$name" "$branch" "$occ" "$max" "${minfree:--}"
     else
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$repo" "$name" "$branch" "$count" "$occ" "$max"
     fi
@@ -210,7 +216,7 @@ _pool_list_repo() {
 }
 
 cmd_pool_create() {
-  local arg="" branch="" occupancy="" max_size="" size=""
+  local arg="" branch="" occupancy="" max_size="" min_free="" size=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -b|--branch) require_val "$1" "$#"; branch="$2"; shift 2 ;;
@@ -219,6 +225,8 @@ cmd_pool_create() {
       --occupancy=*) occupancy="${1#*=}"; shift ;;
       --max-size) require_val "$1" "$#"; max_size="$2"; shift 2 ;;
       --max-size=*) max_size="${1#*=}"; shift ;;
+      --min-free) require_val "$1" "$#"; min_free="$2"; shift 2 ;;
+      --min-free=*) min_free="${1#*=}"; shift ;;
       --size) require_val "$1" "$#"; size="$2"; shift 2 ;;
       --size=*) size="${1#*=}"; shift ;;
       --) shift; break ;;
@@ -233,15 +241,18 @@ cmd_pool_create() {
         ;;
     esac
   done
-  [ -n "$arg" ] || die "usage: pro pool c [REPO:]NAME [-b BRANCH] [--occupancy N] [--max-size N] [--size N]"
+  [ -n "$arg" ] || die "usage: pro pool c [REPO:]NAME [-b BRANCH] [--occupancy N] [--max-size N] [--min-free N] [--size N]"
   occupancy="${occupancy:-1}"
   max_size="${max_size:-32}"
+  min_free="${min_free:-0}"
   size="${size:-0}"
   _pool_nat "$occupancy" --occupancy 1
   _pool_nat "$max_size" --max-size 1
+  _pool_nat "$min_free" --min-free 0
   _pool_nat "$size" --size 0
   occupancy=$((occupancy))
   max_size=$((max_size))
+  min_free=$((min_free))
   size=$((size))
 
   local target area project repo name primary existing record
@@ -261,9 +272,12 @@ cmd_pool_create() {
   fi
 
   [ -n "$branch" ] || branch=$(default_branch_of "$primary")
+  # minFree is optional: 0 means unset, and the key is omitted from the record
+  # (older readers see the same shape as before).
   record=$(jq -cn --arg name "$name" --arg branch "$branch" \
-    --argjson occ "$occupancy" --argjson max "$max_size" \
-    '{name: $name, branch: $branch, maxOccupancy: $occ, maxSize: $max}')
+    --argjson occ "$occupancy" --argjson max "$max_size" --argjson minfree "$min_free" \
+    '{name: $name, branch: $branch, maxOccupancy: $occ, maxSize: $max}
+     + (if $minfree > 0 then {minFree: $minfree} else {} end)')
   _pool_write "$area" "$project" "$repo" "$record"
   build_index --quiet
   printf 'created pool %s:%s (branch %s, occupancy %s, max size %s)\n' \

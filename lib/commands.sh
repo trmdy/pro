@@ -430,7 +430,7 @@ cmd_doctor() {
 
     # Checkout pools: validate config and the <pool>-<n> member convention.
     # A pool with zero members is informational, not an error.
-    while IFS=$'\t' read -r pool_repo pool_name pool_branch pool_occ pool_max; do
+    while IFS=$'\t' read -r pool_repo pool_name pool_branch pool_occ pool_max pool_minfree; do
       [ -n "$pool_repo" ] || continue
       if [ -z "$pool_name" ] || ! is_slug "$pool_name"; then
         printf 'invalid pool name\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"
@@ -447,6 +447,12 @@ cmd_doctor() {
       case "$pool_max" in
         ''|*[!0-9]*|0) printf 'invalid pool maxSize\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"; found=1 ;;
       esac
+      # minFree is optional: '-' (unset) is fine; when present it must be a
+      # positive integer (0 is stored as absent by pool create).
+      case "$pool_minfree" in
+        -) ;;
+        ''|*[!0-9]*|0) printf 'invalid pool minFree\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"; found=1 ;;
+      esac
       pool_count=0
       while IFS=$'\t' read -r _ pool_dir; do
         [ -n "$pool_dir" ] || continue
@@ -461,7 +467,7 @@ cmd_doctor() {
       fi
     done < <(jq -r '
       .repos[]? | .name as $r | .pools[]?
-      | [$r, (.name // ""), (.branch // ""), (.maxOccupancy // 1 | tostring), (.maxSize // 32 | tostring)]
+      | [$r, (.name // ""), (.branch // ""), (.maxOccupancy // 1 | tostring), (.maxSize // 32 | tostring), (.minFree // "-" | tostring)]
       | @tsv
     ' "$file" 2>/dev/null)
 

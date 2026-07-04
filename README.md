@@ -208,7 +208,7 @@ target (replacing the wt process).
 A pool is a named set of checkouts of one repo, kept on a base branch, so a
 clean working copy is always one command away. Pool config lives in
 `project.json` under `repos[].pools[]` (`{name, branch, maxOccupancy,
-maxSize}`); the members are ordinary checkouts named
+maxSize, minFree?}`); the members are ordinary checkouts named
 `checkouts/<repo>/<pool>-<n>`. Membership is derived from the directory name
 — folder-native, so there is no member registry to drift — and `pro fix`
 preserves pool config when it re-scans repos.
@@ -219,6 +219,7 @@ pro pool c core                # define pool "core" on the current repo
                                #   -b BRANCH      base branch (default: repo default)
                                #   --occupancy N  max occupants per member (default 1)
                                #   --max-size N   soft member cap (default 32)
+                               #   --min-free N   advisory free floor (0/unset off)
                                #   --size N       pre-extend N members
 pro pool e core 2              # clone the next 2 members (prints their paths)
 pro pool y core                # sync members to origin/<base>; see below
@@ -249,12 +250,14 @@ still skipped, never touched).
 and friends). Each line is tagged with its record type:
 
 ```text
-pool	<repo>	<name>	<branch>	<maxOccupancy>	<maxSize>
+pool	<repo>	<name>	<branch>	<maxOccupancy>	<maxSize>	<minFree>
 member	<repo>	<pool>	<n>	<path>	<branch>	<dirty>	<ahead>	<behind>
 ```
 
 `dirty` is `0|1`; `ahead`/`behind` count commits against the last-fetched
 `origin/<branch>` (or `-` when that ref is missing). Listing never fetches.
+`minFree` is `-` when unset; it is advisory only — pro never acts on it
+(hive's daemon pre-extends a pool whose free count dips below it).
 
 `pro doctor` validates pool config (slug names, branch, numeric limits,
 duplicates) and flags member directories that are not git repos; a pool with
