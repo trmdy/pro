@@ -11,7 +11,7 @@ Usage:
   pro tmp                  Create a fresh timestamped tmp dir and print its path.
   pro tmp <name>           Print (creating if needed) the tmp dir named <name>.
                              Stable: re-running returns the same dir.
-  pro tmp l|ls|list        List existing tmp dirs, newest first.
+  pro tmp l|ls|list        List existing tmp dirs, newest first (name<TAB>age).
   pro tmp d|clean [opts]   Remove tmp dirs (default: older than 7 days).
                              --days N   age threshold in days (default 7)
                              --all      remove every tmp dir regardless of age
@@ -27,6 +27,31 @@ tmp_base() {
   local base="${PRO_TMP_DIR:-$(root_path)/_tmp}"
   mkdir -p "$base"
   (cd "$base" && pwd -P)
+}
+
+_tmp_mtime() {
+  local path="$1" mtime
+  mtime=$(stat -f %m "$path" 2>/dev/null) || mtime=$(stat -c %Y "$path" 2>/dev/null) || return 1
+  case "$mtime" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  printf '%s\n' "$mtime"
+}
+
+_tmp_age() {
+  local mtime="$1" now age
+  now=$(date +%s)
+  age=$((now - mtime))
+  [ "$age" -ge 0 ] || age=0
+  if [ "$age" -lt 60 ]; then
+    printf '<1m\n'
+  elif [ "$age" -lt 3600 ]; then
+    printf '%dm\n' "$((age / 60))"
+  elif [ "$age" -lt 86400 ]; then
+    printf '%dh\n' "$((age / 3600))"
+  else
+    printf '%dd\n' "$((age / 86400))"
+  fi
 }
 
 # `pro tmp [name]` — print a scratch dir's absolute path, creating it if needed.
@@ -61,13 +86,16 @@ cmd_tmp_new() {
 
 # `pro tmp ls` — list scratch dirs, newest first, with a human-readable age.
 cmd_tmp_ls() {
-  local base dir
+  local base dir name mtime age
   base=$(tmp_base)
   for dir in "$base"/*/; do
     [ -d "$dir" ] || continue
     dir=${dir%/}
-    printf '%s\n' "${dir##*/}"
-  done | sort -r
+    name=${dir##*/}
+    mtime=$(_tmp_mtime "$dir") || continue
+    age=$(_tmp_age "$mtime")
+    printf '%s\t%s\t%s\n' "$mtime" "$name" "$age"
+  done | sort -rn -k1,1 | awk -F '\t' '{print $2 "\t" $3}'
 }
 
 # `pro tmp clean` — trash (or delete) old scratch dirs.
@@ -75,7 +103,7 @@ cmd_tmp_clean() {
   local days=7 all=0 hard=0 base dir count=0 trashed
   while [ $# -gt 0 ]; do
     case "$1" in
-      --days) days="${2:-}"; [ -n "$days" ] || die "--days needs a value"; shift 2 ;;
+      --days) require_val "$1" "$#"; days="$2"; shift 2 ;;
       --days=*) days="${1#--days=}"; shift ;;
       --all)  all=1;  shift ;;
       --hard) hard=1; shift ;;

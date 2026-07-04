@@ -376,6 +376,27 @@ PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" index --refresh >/dev/null
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped)" = "$tmp_root/tools/box/repos/dropped"
 
+# pro tmp ls sorts by mtime newest-first and includes an age column.
+tmp_ls_base="$tmp_root/tmp-ls"
+mkdir -p "$tmp_ls_base/older" "$tmp_ls_base/newer"
+touch -t 202001010000.00 "$tmp_ls_base/older"
+touch -t 202101010000.00 "$tmp_ls_base/newer"
+tmp_ls_out=$(PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp ls)
+test "$(printf '%s\n' "$tmp_ls_out" | sed -n '1p' | cut -f1)" = "newer"
+test "$(printf '%s\n' "$tmp_ls_out" | sed -n '2p' | cut -f1)" = "older"
+printf '%s\n' "$tmp_ls_out" | awk -F '\t' '
+  BEGIN { ok = 1 }
+  NF != 2 { ok = 0 }
+  $2 !~ /^(<1m|[0-9]+[mhd])$/ { ok = 0 }
+  END { exit ok && NR == 2 ? 0 : 1 }
+'
+missing_flag_err="$tmp_root/missing-flag.err"
+if PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp clean --days 2>"$missing_flag_err"; then
+  printf 'tmp clean --days without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: --days requires a value" "$missing_flag_err"
+
 # ----- pro wt / pro co -----
 
 # Set up a project + primary with an initial commit so worktrees/clones work.
@@ -390,6 +411,39 @@ PRO_ROOT="$tmp_root" "$pro_bin" fix  "$tmp_root/lab/wtdemo" >/dev/null
 # Use a per-test trash dir so we don't touch the real ~/.Trash.
 trash="$tmp_root/.trash"
 mkdir -p "$trash"
+
+# Missing flag values get a clear diagnostic instead of a raw shift error.
+missing_flag_err="$tmp_root/missing-flag.err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt c foo -b) 2>"$missing_flag_err"; then
+  printf 'wt c -b without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -b requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt c foo -x) 2>"$missing_flag_err"; then
+  printf 'wt c -x without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -x requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt merge -m) 2>"$missing_flag_err"; then
+  printf 'wt merge -m without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -m requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt merge -t) 2>"$missing_flag_err"; then
+  printf 'wt merge -t without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -t requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" co c foo -b) 2>"$missing_flag_err"; then
+  printf 'co c -b without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -b requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" co c foo -x) 2>"$missing_flag_err"; then
+  printf 'co c -x without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -x requires a value" "$missing_flag_err"
 
 # wt c creates a worktree on a new branch from default.
 # All wt/co commands are relative to the current project/repo context.
@@ -569,6 +623,21 @@ test "$(sed -n 2p "$probe")" = "exec-c"
 rm -f "$probe"
 (cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s exec-c -x "pwd > $probe")
 test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-c"
+
+# Template {{path}} expands to the worktree directory.
+rm -f "$probe"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s exec-c -x "echo {{path}} > $probe")
+test "$(cat "$probe")" = "$tmp_root/lab/wtdemo/worktrees/main/exec-c"
+
+# Hostile branch names stay literal in -x templates and cannot inject shell.
+inj_branch="inj''\$(touch\${IFS}pwned)"
+inj_out="$tmp_root/injection-branch.txt"
+rm -f "$inj_out"
+inj_wt=$(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt c inj-safe -b "$inj_branch")
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_ROOT="$tmp_root" "$pro_bin" wt s inj-safe -x "echo {{branch}} > $inj_out")
+test "$(cat "$inj_out")" = "$inj_branch"
+test ! -e "$inj_wt/pwned"
+(cd "$tmp_root/lab/wtdemo/repos/main" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" wt d inj-safe) >/dev/null
 
 # co c -x runs CMD in the new checkout.
 rm -f "$probe"

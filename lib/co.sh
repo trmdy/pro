@@ -74,10 +74,10 @@ cmd_co_create() {
   local arg="" branch="" from_origin=0 exec_cmd=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      -b|--branch) branch="$2"; shift 2 ;;
+      -b|--branch) require_val "$1" "$#"; branch="$2"; shift 2 ;;
       --branch=*) branch="${1#*=}"; shift ;;
       --from-origin) from_origin=1; shift ;;
-      -x|--execute) exec_cmd="$2"; shift 2 ;;
+      -x|--execute) require_val "$1" "$#"; exec_cmd="$2"; shift 2 ;;
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown co create flag: $1" ;;
@@ -125,7 +125,7 @@ cmd_co_switch() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -c|--create) create=1; shift ;;
-      -x|--execute) exec_cmd="$2"; shift 2 ;;
+      -x|--execute) require_val "$1" "$#"; exec_cmd="$2"; shift 2 ;;
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown co switch flag: $1" ;;

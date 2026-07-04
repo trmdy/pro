@@ -85,6 +85,7 @@ cmd_index() {
 
 cmd_ls() {
   local mode="${1:-projects}" root index pretty=0 dot
+  need_jq
   root=$(root_path)
   _pro_ls_pretty && pretty=1
   dot=$'\xc2\xb7'
