@@ -20,9 +20,18 @@ Usage:
   pro co d|delete <name>       Move checkout to ~/.Trash
                                  --force allow unmerged/uncommitted work
                                  --hard  delete permanently (skip trash)
-  pro co y|sync [name]         Fetch + ff-only from origin/<current branch>.
+  pro co y|sync [name...]      Fetch + ff-only from origin/<current branch>.
                                  Refuses dirty or detached state. No NAME = use
-                                 current checkout.
+                                 current checkout. With multiple NAMEs or --all
+                                 (every checkout in the project), reports one
+                                 status line per checkout instead: dirty or
+                                 detached checkouts are skipped and one failure
+                                 does not block the rest (nonzero exit if any
+                                 checkout failed).
+                                 --rebase  when ff is not possible, rebase local
+                                           commits onto origin; a conflicted
+                                           rebase is aborted and the checkout
+                                           reverted to its pre-sync state.
   pro co Y|sync-all            Sync every checkout in current project atomically:
                                  preflight (refuse if any dirty/detached); on any
                                  ff failure, all prior syncs in the batch are
@@ -207,10 +216,12 @@ cmd_co_delete() {
 }
 
 # Fetch + ff-only sync of one checkout. Refuses dirty or detached state.
-# Calls die on failure (so the parent shell sees the error). Batch callers
-# should run this in a subshell to isolate the exit.
+# With rebase=1, falls back to rebasing local commits onto origin when the
+# ff fails; a conflicted rebase is aborted and the checkout reverted to its
+# pre-sync SHA. Calls die on failure (so the parent shell sees the error).
+# Batch callers should run this in a subshell to isolate the exit.
 _co_sync_one() {
-  local co_dir="$1" branch before after
+  local co_dir="$1" rebase="${2:-0}" branch before after replayed
   [ -d "$co_dir" ] || die "checkout not found: $co_dir"
   [ -z "$(git -C "$co_dir" status --porcelain 2>/dev/null)" ] \
     || die "checkout has uncommitted changes: $co_dir"
@@ -225,8 +236,22 @@ _co_sync_one() {
     || die "origin has no '$branch': $co_dir"
 
   before=$(git -C "$co_dir" rev-parse HEAD)
-  git -C "$co_dir" merge --ff-only "origin/$branch" >&2 \
-    || die "fast-forward of '$branch' failed (would not be linear): $co_dir"
+  if ! git -C "$co_dir" merge --ff-only "origin/$branch" >&2; then
+    [ "$rebase" -eq 1 ] \
+      || die "fast-forward of '$branch' failed (would not be linear): $co_dir"
+    if git -C "$co_dir" rebase "origin/$branch" >&2; then
+      after=$(git -C "$co_dir" rev-parse HEAD)
+      replayed=$(git -C "$co_dir" rev-list --count "origin/$branch..HEAD")
+      printf 'synced-rebase %s\t%s\t%s..%s\t%s replayed\n' "$co_dir" "$branch" \
+        "$(printf %s "$before" | cut -c1-7)" "$(printf %s "$after" | cut -c1-7)" "$replayed"
+      return 0
+    fi
+    git -C "$co_dir" rebase --abort >&2 2>/dev/null || true
+    if [ "$(git -C "$co_dir" rev-parse HEAD)" != "$before" ]; then
+      git -C "$co_dir" reset --hard "$before" >&2 2>/dev/null || true
+    fi
+    die "rebase onto 'origin/$branch' conflicted; reverted $co_dir to $(printf %s "$before" | cut -c1-7)"
+  fi
   after=$(git -C "$co_dir" rev-parse HEAD)
 
   if [ "$before" = "$after" ]; then
@@ -236,34 +261,144 @@ _co_sync_one() {
   fi
 }
 
+# Per-checkout sync that reports a status line instead of dying, so batch
+# callers can keep going. Syncs CO_DIR against origin/<target> when TARGET is
+# set (pool mode: members on any other branch are parked and never touched),
+# or origin/<current branch> when TARGET is empty. With REBASE=1, falls back
+# to rebasing when ff is not possible, aborting and reverting on conflict.
+# Prints one line: <status>\t<path>[\t<detail>...]. Returns 0 for synced,
+# unchanged, or skipped; 1 for failures. The checkout always ends either
+# updated or byte-identical to its pre-sync state.
+_co_sync_report() {
+  local co_dir="$1" target="${2:-}" rebase="${3:-0}" branch before after replayed
+  if [ ! -d "$co_dir" ]; then
+    printf 'failed-missing\t%s\n' "$co_dir"
+    return 1
+  fi
+  if [ -n "$(git -C "$co_dir" status --porcelain 2>/dev/null)" ]; then
+    printf 'skipped-dirty\t%s\n' "$co_dir"
+    return 0
+  fi
+  branch=$(git -C "$co_dir" symbolic-ref --short HEAD 2>/dev/null || true)
+  if [ -n "$target" ]; then
+    if [ "$branch" != "$target" ]; then
+      printf 'skipped-parked\t%s\t%s\n' "$co_dir" "${branch:-(detached)}"
+      return 0
+    fi
+  else
+    if [ -z "$branch" ]; then
+      printf 'skipped-detached\t%s\n' "$co_dir"
+      return 0
+    fi
+    target="$branch"
+  fi
+  if ! git -C "$co_dir" remote get-url origin >/dev/null 2>&1; then
+    printf 'failed-no-origin\t%s\n' "$co_dir"
+    return 1
+  fi
+  if ! git -C "$co_dir" fetch --quiet origin "$target" >/dev/null 2>&1; then
+    printf 'failed-fetch\t%s\t%s\n' "$co_dir" "$target"
+    return 1
+  fi
+  if ! git -C "$co_dir" show-ref --verify --quiet "refs/remotes/origin/$target"; then
+    printf 'failed-fetch\t%s\t%s\n' "$co_dir" "$target"
+    return 1
+  fi
+  before=$(git -C "$co_dir" rev-parse HEAD)
+  if git -C "$co_dir" merge --ff-only "origin/$target" >/dev/null 2>&1; then
+    after=$(git -C "$co_dir" rev-parse HEAD)
+    if [ "$before" = "$after" ]; then
+      printf 'unchanged\t%s\t%s\n' "$co_dir" "$target"
+    else
+      printf 'synced-ff\t%s\t%s\t%s..%s\n' "$co_dir" "$target" \
+        "$(printf %s "$before" | cut -c1-7)" "$(printf %s "$after" | cut -c1-7)"
+    fi
+    return 0
+  fi
+  if [ "$rebase" -ne 1 ]; then
+    printf 'failed-ff\t%s\t%s\n' "$co_dir" "$target"
+    return 1
+  fi
+  if git -C "$co_dir" rebase "origin/$target" >/dev/null 2>&1; then
+    after=$(git -C "$co_dir" rev-parse HEAD)
+    replayed=$(git -C "$co_dir" rev-list --count "origin/$target..HEAD")
+    printf 'synced-rebase\t%s\t%s\t%s..%s\t%s replayed\n' "$co_dir" "$target" \
+      "$(printf %s "$before" | cut -c1-7)" "$(printf %s "$after" | cut -c1-7)" "$replayed"
+    return 0
+  fi
+  git -C "$co_dir" rebase --abort >/dev/null 2>&1 || true
+  if [ "$(git -C "$co_dir" rev-parse HEAD)" != "$before" ]; then
+    git -C "$co_dir" reset --hard "$before" >/dev/null 2>&1 || true
+  fi
+  printf 'failed-rebase-reverted\t%s\t%s\t%s\n' "$co_dir" "$target" \
+    "$(printf %s "$before" | cut -c1-7)"
+  return 1
+}
+
+# Report-mode sync over a list of checkout dirs (ad-hoc semantics: each
+# against its own current branch). Nonzero exit if any checkout failed.
+_co_sync_batch() {
+  local rebase="$1" co failures=0
+  shift
+  for co in "$@"; do
+    _co_sync_report "$co" "" "$rebase" </dev/null || failures=$((failures + 1))
+  done
+  [ "$failures" -eq 0 ] || die "$failures checkout(s) failed to sync"
+}
+
 cmd_co_sync() {
-  local arg=""
+  local all=0 rebase=0
+  local -a selectors=()
   while [ $# -gt 0 ]; do
     case "$1" in
+      --all) all=1; shift ;;
+      --rebase) rebase=1; shift ;;
       --) shift; break ;;
       -?*) die "unknown co sync flag: $1" ;;
-      *)
-        if [ -z "$arg" ]; then
-          arg="$1"
-        else
-          die "too many args"
-        fi
-        shift
-        ;;
+      *) selectors+=("$1"); shift ;;
     esac
   done
+  while [ $# -gt 0 ]; do
+    selectors+=("$1")
+    shift
+  done
+
+  if [ "$all" -eq 1 ]; then
+    [ ${#selectors[@]} -eq 0 ] || die "co sync --all takes no NAME selectors"
+    local AREA PROJECT
+    local -a COS=()
+    _co_collect_in_project
+    [ ${#COS[@]} -gt 0 ] || { printf 'no checkouts in %s/%s\n' "$AREA" "$PROJECT" >&2; return 0; }
+    _co_sync_batch "$rebase" "${COS[@]}"
+    return
+  fi
 
   local area project repo name co_dir target ctx kind
-  if [ -n "$arg" ]; then
-    target=$(resolve_slot_target "$arg")
-    IFS=$'\t' read -r area project repo name <<<"$target" || true
-  else
-    ctx=$(repo_context_for "$PWD")
-    IFS=$'\t' read -r kind area project repo name <<<"$ctx" || true
-    [ "$kind" = checkout ] || die "no checkout specified; run inside a checkout or pass NAME"
+  if [ ${#selectors[@]} -le 1 ]; then
+    if [ ${#selectors[@]} -eq 1 ]; then
+      target=$(resolve_slot_target "${selectors[0]}")
+      IFS=$'\t' read -r area project repo name <<<"$target" || true
+    else
+      ctx=$(repo_context_for "$PWD")
+      IFS=$'\t' read -r kind area project repo name <<<"$ctx" || true
+      [ "$kind" = checkout ] || die "no checkout specified; run inside a checkout or pass NAME"
+    fi
+    co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
+    _co_sync_one "$co_dir" "$rebase"
+    return
   fi
-  co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
-  _co_sync_one "$co_dir"
+
+  # Multiple selectors: resolve all up front, then per-checkout reporting.
+  local sel
+  local -a dirs=()
+  for sel in "${selectors[@]}"; do
+    target=$(resolve_slot_target "$sel")
+    IFS=$'\t' read -r area project repo name <<<"$target" || true
+    co_dir=$(_co_dir "$area" "$project" "$repo" "$name")
+    [ -d "$co_dir" ] || die "checkout not found: $co_dir"
+    dirs+=("$co_dir")
+  done
+  _co_sync_batch "$rebase" "${dirs[@]}"
 }
 
 # Discover all checkouts in the current project (across all repos in checkouts/).
