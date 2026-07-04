@@ -390,6 +390,12 @@ printf '%s\n' "$tmp_ls_out" | awk -F '\t' '
   $2 !~ /^(<1m|[0-9]+[mhd])$/ { ok = 0 }
   END { exit ok && NR == 2 ? 0 : 1 }
 '
+missing_flag_err="$tmp_root/missing-flag.err"
+if PRO_TMP_DIR="$tmp_ls_base" PRO_ROOT="$tmp_root" "$pro_bin" tmp clean --days 2>"$missing_flag_err"; then
+  printf 'tmp clean --days without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: --days requires a value" "$missing_flag_err"
 
 # ----- pro wt / pro co -----
 
@@ -405,6 +411,39 @@ PRO_ROOT="$tmp_root" "$pro_bin" fix  "$tmp_root/lab/wtdemo" >/dev/null
 # Use a per-test trash dir so we don't touch the real ~/.Trash.
 trash="$tmp_root/.trash"
 mkdir -p "$trash"
+
+# Missing flag values get a clear diagnostic instead of a raw shift error.
+missing_flag_err="$tmp_root/missing-flag.err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt c foo -b) 2>"$missing_flag_err"; then
+  printf 'wt c -b without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -b requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt c foo -x) 2>"$missing_flag_err"; then
+  printf 'wt c -x without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -x requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt merge -m) 2>"$missing_flag_err"; then
+  printf 'wt merge -m without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -m requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" wt merge -t) 2>"$missing_flag_err"; then
+  printf 'wt merge -t without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -t requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" co c foo -b) 2>"$missing_flag_err"; then
+  printf 'co c -b without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -b requires a value" "$missing_flag_err"
+if (cd "$tmp_root/lab/wtdemo" && PRO_ROOT="$tmp_root" "$pro_bin" co c foo -x) 2>"$missing_flag_err"; then
+  printf 'co c -x without a value unexpectedly succeeded\n' >&2
+  exit 1
+fi
+grep -q "pro: -x requires a value" "$missing_flag_err"
 
 # wt c creates a worktree on a new branch from default.
 # All wt/co commands are relative to the current project/repo context.

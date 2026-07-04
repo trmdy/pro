@@ -106,9 +106,9 @@ cmd_wt_create() {
   local arg="" branch="" exec_cmd=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      -b|--branch) branch="$2"; shift 2 ;;
+      -b|--branch) require_val "$1" "$#"; branch="$2"; shift 2 ;;
       --branch=*) branch="${1#*=}"; shift ;;
-      -x|--execute) exec_cmd="$2"; shift 2 ;;
+      -x|--execute) require_val "$1" "$#"; exec_cmd="$2"; shift 2 ;;
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt create flag: $1" ;;
@@ -151,7 +151,7 @@ cmd_wt_switch() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -c|--create) create=1; shift ;;
-      -x|--execute) exec_cmd="$2"; shift 2 ;;
+      -x|--execute) require_val "$1" "$#"; exec_cmd="$2"; shift 2 ;;
       --execute=*) exec_cmd="${1#*=}"; shift ;;
       --) shift; break ;;
       -?*) die "unknown wt switch flag: $1" ;;
@@ -292,9 +292,9 @@ cmd_wt_merge() {
   local arg="" target_branch="" squash=1 remove=1 commit_msg=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      -t|--target) target_branch="$2"; shift 2 ;;
+      -t|--target) require_val "$1" "$#"; target_branch="$2"; shift 2 ;;
       --target=*) target_branch="${1#*=}"; shift ;;
-      -m|--message) commit_msg="$2"; shift 2 ;;
+      -m|--message) require_val "$1" "$#"; commit_msg="$2"; shift 2 ;;
       --message=*) commit_msg="${1#*=}"; shift ;;
       --no-squash) squash=0; shift ;;
       --no-remove) remove=0; shift ;;
@@ -393,9 +393,9 @@ cmd_wt_merge_all() {
   local target_branch="" squash=1 remove=1 commit_msg=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      -t|--target) target_branch="$2"; shift 2 ;;
+      -t|--target) require_val "$1" "$#"; target_branch="$2"; shift 2 ;;
       --target=*) target_branch="${1#*=}"; shift ;;
-      -m|--message) commit_msg="$2"; shift 2 ;;
+      -m|--message) require_val "$1" "$#"; commit_msg="$2"; shift 2 ;;
       --message=*) commit_msg="${1#*=}"; shift ;;
       --no-squash) squash=0; shift ;;
       --no-remove) remove=0; shift ;;

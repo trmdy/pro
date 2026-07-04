@@ -103,7 +103,7 @@ cmd_tmp_clean() {
   local days=7 all=0 hard=0 base dir count=0 trashed
   while [ $# -gt 0 ]; do
     case "$1" in
-      --days) days="${2:-}"; [ -n "$days" ] || die "--days needs a value"; shift 2 ;;
+      --days) require_val "$1" "$#"; days="$2"; shift 2 ;;
       --days=*) days="${1#--days=}"; shift ;;
       --all)  all=1;  shift ;;
       --hard) hard=1; shift ;;

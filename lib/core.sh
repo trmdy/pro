@@ -9,6 +9,10 @@ need_jq() {
   command -v jq >/dev/null 2>&1 || die "jq is required"
 }
 
+require_val() {
+  [ "$2" -ge 2 ] || die "$1 requires a value"
+}
+
 tmpfile() {
   mktemp "${TMPDIR:-/tmp}/pro.XXXXXX"
 }

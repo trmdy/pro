@@ -2,6 +2,7 @@
 
 resolve_any() {
   local query="$1" root index direct matches count
+  need_jq
   root=$(root_path)
 
   case "$query" in
@@ -62,6 +63,7 @@ resolve_area() {
 
 resolve_project() {
   local query="$1" area_q project_q root index matches count
+  need_jq
   case "$query" in
     *:*:*) die "project query has too many ':' parts — got $query" ;;
     *:*)
@@ -98,6 +100,7 @@ resolve_project() {
 
 resolve_repo() {
   local query="$1" area_q="" project_q="" repo_q rest root index matches count
+  need_jq
   case "$query" in
     *:*:*:*) die "repo query has too many ':' parts — got $query" ;;
     *:*:*)
@@ -138,6 +141,7 @@ resolve_repo() {
 
 project_record_for() {
   local query="$1" root index matches count
+  need_jq
   [ -n "$query" ] || die "project query is required"
   root=$(root_path)
   build_index --quiet
@@ -155,6 +159,7 @@ project_record_for() {
 
 repo_record_for() {
   local query="$1" root index matches count
+  need_jq
   [ -n "$query" ] || die "repo query is required"
   root=$(root_path)
   build_index --quiet
