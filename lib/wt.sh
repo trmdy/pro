@@ -141,8 +141,6 @@ cmd_wt_create() {
     git -C "$primary" worktree add -b "$branch_name" "$wt_dir" "$base" >&2
   fi
 
-  refresh_project_repos "$area" "$project" >/dev/null
-  build_index --quiet
   _finalize_target "$wt_dir" "$branch_name" "$exec_cmd"
 }
 
@@ -238,8 +236,6 @@ cmd_wt_delete() {
 
   _maybe_delete_branch "$primary" "$branch" "$base" "$no_del" "$force_del"
 
-  refresh_project_repos "$area" "$project" >/dev/null
-  build_index --quiet
 }
 
 # Rebase a worktree onto BASE, optionally squashing the resulting commits.
@@ -362,8 +358,6 @@ cmd_wt_merge() {
     final="$wt_dir"
   fi
 
-  refresh_project_repos "$area" "$project" >/dev/null
-  build_index --quiet
   printf 'merged %s into %s\n' "$wt_branch" "$base" >&2
   printf '%s\n' "$final"
 }
@@ -498,8 +492,6 @@ cmd_wt_merge_all() {
     done
   fi
 
-  refresh_project_repos "$AREA" "$PROJECT" >/dev/null
-  build_index --quiet
   printf 'merged %d worktree(s) in %s/%s\n' "$n" "$AREA" "$PROJECT" >&2
 }
 

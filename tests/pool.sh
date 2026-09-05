@@ -42,13 +42,24 @@ test -d "$proj/checkouts/main/core-2/.git"
 assert_eq "main" "$(git -C "$proj/checkouts/main/core-1" symbolic-ref --short HEAD)" "member is on base branch"
 
 # Config persisted with defaults.
-assert_eq "core" "$(jq -r '.repos[0].pools[0].name' "$proj/project.json")" "pool name in project.json"
-assert_eq "main" "$(jq -r '.repos[0].pools[0].branch' "$proj/project.json")" "pool branch defaults to repo default"
-assert_eq "1"    "$(jq -r '.repos[0].pools[0].maxOccupancy' "$proj/project.json")" "maxOccupancy defaults to 1"
-assert_eq "32"   "$(jq -r '.repos[0].pools[0].maxSize' "$proj/project.json")" "maxSize defaults to 32"
+assert_eq "core" "$(jq -r '.repo_config.main.pools[0].name' "$proj/project.json")" "pool name in project.json"
+assert_eq "main" "$(jq -r '.repo_config.main.pools[0].branch' "$proj/project.json")" "pool branch defaults to repo default"
+assert_eq "1"    "$(jq -r '.repo_config.main.pools[0].maxOccupancy' "$proj/project.json")" "maxOccupancy defaults to 1"
+assert_eq "32"   "$(jq -r '.repo_config.main.pools[0].maxSize' "$proj/project.json")" "maxSize defaults to 32"
 
 # Duplicate pool refused.
 assert_fails_in "duplicate pool refused" "$primary" env PRO_ROOT="$tmp_root" "$pro_bin" pool c core
+
+# Concurrent config writers serialize instead of losing one update.
+(cd "$primary" && PRO_ROOT="$tmp_root" "$pro_bin" pool c parallel-a) >/dev/null 2>&1 &
+parallel_a_pid=$!
+(cd "$primary" && PRO_ROOT="$tmp_root" "$pro_bin" pool c parallel-b) >/dev/null 2>&1 &
+parallel_b_pid=$!
+wait "$parallel_a_pid"
+wait "$parallel_b_pid"
+assert_eq "2" "$(jq '[.repo_config.main.pools[] | select(.name == "parallel-a" or .name == "parallel-b")] | length' "$proj/project.json")" "concurrent pool writes are not lost"
+(cd "$primary" && PRO_ROOT="$tmp_root" "$pro_bin" pool d parallel-a) >/dev/null 2>&1
+(cd "$primary" && PRO_ROOT="$tmp_root" "$pro_bin" pool d parallel-b) >/dev/null 2>&1
 
 # Collision refusal: an ad-hoc checkout matching <pool>-<n> blocks creation.
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c victim-3) >/dev/null
@@ -58,9 +69,10 @@ assert_fails_in "pool create refuses colliding ad-hoc checkout" "$primary" env P
 # A checkout named <pool>-<not-a-number> is not a member and does not collide.
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" co c core-adhoc) >/dev/null
 
-# pro fix preserves pool config.
+# pro fix preserves pool config without rebuilding a stored repo inventory.
 PRO_ROOT="$tmp_root" "$pro_bin" fix "$proj" >/dev/null
-assert_eq "core" "$(jq -r '.repos[0].pools[0].name' "$proj/project.json")" "pro fix preserves pool config"
+assert_eq "core" "$(jq -r '.repo_config.main.pools[0].name' "$proj/project.json")" "pro fix preserves pool config"
+assert_eq "false" "$(jq 'has("repos")' "$proj/project.json")" "project metadata has no derived repo inventory"
 
 t_group "extend and numbering"
 
@@ -96,20 +108,20 @@ assert_eq "$porc_expected" "$porc" "porcelain format is stable"
 t_group "min-free (advisory)"
 
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool c warm --min-free 2) >/dev/null 2>&1
-assert_eq "2" "$(jq -r '.repos[0].pools[] | select(.name == "warm") | .minFree' "$proj/project.json")" \
+assert_eq "2" "$(jq -r '.repo_config.main.pools[] | select(.name == "warm") | .minFree' "$proj/project.json")" \
   "min-free persisted in project.json"
 porc=$(cd "$proj" && PRO_ROOT="$tmp_root" "$pro_bin" pool ls --porcelain)
 T_ASSERTIONS=$((T_ASSERTIONS + 1))
-printf '%s\n' "$porc" | grep -q $'pool\tmain\twarm\tmain\t1\t32\t2' \
+grep -q $'pool\tmain\twarm\tmain\t1\t32\t2' <<<"$porc" \
   || _t_fail "porcelain carries minFree column"
 
 # --min-free 0 means unset: key omitted, porcelain prints '-'.
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool c cold --min-free 0) >/dev/null 2>&1
-assert_eq "null" "$(jq -r '.repos[0].pools[] | select(.name == "cold") | .minFree' "$proj/project.json")" \
+assert_eq "null" "$(jq -r '.repo_config.main.pools[] | select(.name == "cold") | .minFree' "$proj/project.json")" \
   "min-free 0 is not stored"
 porc=$(cd "$proj" && PRO_ROOT="$tmp_root" "$pro_bin" pool ls --porcelain)
 T_ASSERTIONS=$((T_ASSERTIONS + 1))
-printf '%s\n' "$porc" | grep -q $'pool\tmain\tcold\tmain\t1\t32\t-' \
+grep -q $'pool\tmain\tcold\tmain\t1\t32\t-' <<<"$porc" \
   || _t_fail "unset minFree prints '-'"
 
 assert_fails_in "min-free rejects non-integers" "$primary" env PRO_ROOT="$tmp_root" "$pro_bin" pool c badminfree --min-free x
@@ -119,7 +131,7 @@ assert_fails_in "min-free rejects non-integers" "$primary" env PRO_ROOT="$tmp_ro
 # Dirty flag flips to 1.
 printf 'dirt\n' >"$proj/checkouts/main/core-2/untracked.txt"
 porc=$(cd "$proj" && PRO_ROOT="$tmp_root" "$pro_bin" pool ls --porcelain)
-printf '%s\n' "$porc" | grep -q $'member\tmain\tcore\t2\t'"$proj/checkouts/main/core-2"$'\tmain\t1\t0\t0'
+grep -q $'member\tmain\tcore\t2\t'"$proj/checkouts/main/core-2"$'\tmain\t1\t0\t0' <<<"$porc"
 rm "$proj/checkouts/main/core-2/untracked.txt"
 
 t_group "pool sync skips and ff"
@@ -325,7 +337,7 @@ assert_fails_in "pool delete refuses with members and no flag" "$primary" env PR
 
 # --keep-members drops config, keeps directories as ad-hoc checkouts.
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d dl --keep-members) >/dev/null 2>&1
-assert_empty "$(jq -r '.repos[0].pools[]? | select(.name == "dl") | .name' "$proj/project.json")" "pool config removed"
+assert_empty "$(jq -r '.repo_config.main.pools[]? | select(.name == "dl") | .name' "$proj/project.json")" "pool config removed"
 test -d "$proj/checkouts/main/dl-1"
 test -d "$proj/checkouts/main/dl-2"
 
@@ -337,20 +349,20 @@ assert_fails_in "recreate refused over kept members" "$primary" env PRO_ROOT="$t
 printf 'dirt\n' >"$proj/checkouts/main/dm-1/untracked.txt"
 assert_fails_in "pool delete --members respects co d safety rails" "$primary" env PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d dm --members
 test -d "$proj/checkouts/main/dm-2"
-assert_eq "dm" "$(jq -r '.repos[0].pools[]? | select(.name == "dm") | .name' "$proj/project.json")" "config intact after blocked delete"
+assert_eq "dm" "$(jq -r '.repo_config.main.pools[]? | select(.name == "dm") | .name' "$proj/project.json")" "config intact after blocked delete"
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d dm --members --force) >/dev/null 2>&1
 test ! -d "$proj/checkouts/main/dm-1"
 test ! -d "$proj/checkouts/main/dm-2"
 assert_glob_exists "$trash/co-pooldemo-main-dm-1-*" "deleted members go to trash"
-assert_empty "$(jq -r '.repos[0].pools[]? | select(.name == "dm") | .name' "$proj/project.json")" "pool config removed with members"
+assert_empty "$(jq -r '.repo_config.main.pools[]? | select(.name == "dm") | .name' "$proj/project.json")" "pool config removed with members"
 
 t_group "doctor"
 
-# Empty pool is informational: doctor still exits 0 but mentions it.
+# Empty pools are valid and keep healthy doctor output silent.
 (cd "$primary" && PRO_ROOT="$tmp_root" "$pro_bin" pool c dr) >/dev/null 2>&1
 doctor_log="$tmp_root/doctor.log"
 PRO_ROOT="$tmp_root" "$pro_bin" doctor "$proj" >"$doctor_log"
-assert_grep "pool has no members (info)" "$doctor_log" "doctor reports empty pool as info"
+assert_empty "$(cat "$doctor_log")" "doctor is silent for an empty pool"
 
 # Non-git member dir is an error.
 mkdir -p "$proj/checkouts/main/dr-1"
@@ -362,7 +374,7 @@ assert_grep $'pool member not a git repo\t'"$proj/checkouts/main/dr-1" "$doctor_
 rm -rf "$proj/checkouts/main/dr-1"
 
 # Duplicate pool entries are an error.
-jq '.repos[0].pools += [{name: "dr", branch: "main", maxOccupancy: 1, maxSize: 32}]' \
+jq '.repo_config.main.pools += [{name: "dr", branch: "main", maxOccupancy: 1, maxSize: 32}]' \
   "$proj/project.json" >"$proj/project.tmp"
 mv "$proj/project.tmp" "$proj/project.json"
 T_ASSERTIONS=$((T_ASSERTIONS + 1))
@@ -373,7 +385,7 @@ assert_grep "duplicate pool" "$doctor_log" "doctor reports duplicate pool"
 (cd "$primary" && PRO_TRASH_DIR="$trash" PRO_ROOT="$tmp_root" "$pro_bin" pool d dr) >/dev/null 2>&1
 
 # Hand-edited zero/garbage minFree is flagged ('-'/absent and positives are fine).
-jq '.repos[0].pools += [{name: "mf", branch: "main", maxOccupancy: 1, maxSize: 32, minFree: 0}]' \
+jq '.repo_config.main.pools += [{name: "mf", branch: "main", maxOccupancy: 1, maxSize: 32, minFree: 0}]' \
   "$proj/project.json" >"$proj/project.tmp"
 mv "$proj/project.tmp" "$proj/project.json"
 T_ASSERTIONS=$((T_ASSERTIONS + 1))

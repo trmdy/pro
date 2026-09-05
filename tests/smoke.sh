@@ -24,6 +24,9 @@ PRO_ROOT="$tmp_root" "$pro_bin" init "$tmp_root/oss/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/oss/pro" >/dev/null
 PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
 index_file="$tmp_root/_system/index.jsonl"
+assert_eq "2" "$(jq -r '.schema' "$tmp_root/oss/pro/project.json")" "new project metadata uses schema 2"
+assert_eq "false" "$(jq 'has("repos")' "$tmp_root/oss/pro/project.json")" "project metadata omits derived repo inventory"
+assert_eq "$index_file" "$(PRO_ROOT="$tmp_root" "$pro_bin" cache path)" "cache path is discoverable"
 index_mtime_before=$(mtime_of "$index_file")
 sleep 1
 PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
@@ -76,11 +79,16 @@ assert_fails "missing project fails" env PRO_ROOT="$tmp_root" "$pro_bin" path p:
 assert_fails "missing area fails" env PRO_ROOT="$tmp_root" "$pro_bin" path a:nonexistent
 
 # Bare resolve_any falls back to repo names when no project/area matches.
+index_mtime_before=$(mtime_of "$index_file")
+sleep 1
 mkdir -p "$tmp_root/oss/pro/repos/solo"
 git -C "$tmp_root/oss/pro/repos/solo" init -q
-PRO_ROOT="$tmp_root" "$pro_bin" fix "$tmp_root/oss/pro" >/dev/null
-PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
-assert_eq "$tmp_root/oss/pro/repos/solo" "$(PRO_ROOT="$tmp_root" "$pro_bin" path solo)" "bare query falls back to repo name"
+assert_eq "$tmp_root/oss/pro/repos/solo" "$(PRO_ROOT="$tmp_root" "$pro_bin" path solo)" "out-of-band repo is found without fix/index"
+index_mtime_after=$(mtime_of "$index_file")
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
+if [ "$index_mtime_after" -le "$index_mtime_before" ]; then
+  _t_fail "repo directory change refreshes index lazily"
+fi
 
 # Project name collision across areas exercises area:project disambiguation.
 mkdir -p "$tmp_root/lab/pro/repos/solo"
@@ -124,22 +132,44 @@ PRO_ROOT="$tmp_root" "$pro_bin" move project personal/demo lab/demo2 >/dev/null
 test -d "$tmp_root/lab/demo2/repos/demo/.git"
 test "$(jq -r '.id' "$tmp_root/lab/demo2/project.json")" = "lab/demo2"
 
+# Durable repo config follows a Pro-managed cross-project rename.
+jq '.repo_config.demo = {note: "preserve-me"}' "$tmp_root/lab/demo2/project.json" >"$tmp_root/lab/demo2/project.tmp"
+mv "$tmp_root/lab/demo2/project.tmp" "$tmp_root/lab/demo2/project.json"
+
 PRO_ROOT="$tmp_root" "$pro_bin" mk area tools >/dev/null
 (cd "$tmp_root/tools" && PRO_ROOT="$tmp_root" "$pro_bin" mk project box >/dev/null)
 PRO_ROOT="$tmp_root" "$pro_bin" move repo lab/demo2/demo tools/box:demo-renamed >/dev/null
 test -d "$tmp_root/tools/box/repos/demo-renamed/.git"
-test "$(jq -r '.repos[0].name' "$tmp_root/tools/box/project.json")" = "demo-renamed"
-test "$(jq -r '.repos | length' "$tmp_root/lab/demo2/project.json")" = "0"
+assert_eq "preserve-me" "$(jq -r '.repo_config["demo-renamed"].note' "$tmp_root/tools/box/project.json")" "repo config follows managed rename"
+assert_eq "null" "$(jq -r '.repo_config.demo // null' "$tmp_root/lab/demo2/project.json")" "repo config leaves source project"
+assert_eq "$tmp_root/tools/box/repos/demo-renamed" "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:demo-renamed)" "moved repo is indexed from disk"
 
 # pro mk repo: create a repo in a known project via PROJECT:NAME.
 PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh" >/dev/null
 test -d "$tmp_root/tools/box/repos/fresh/.git"
 test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:fresh)" = "$tmp_root/tools/box/repos/fresh"
 
+jq '.repo_config.fresh = {note: "same-project"}' "$tmp_root/tools/box/project.json" >"$tmp_root/tools/box/project.tmp"
+mv "$tmp_root/tools/box/project.tmp" "$tmp_root/tools/box/project.json"
+PRO_ROOT="$tmp_root" "$pro_bin" move repo tools/box:fresh tools/box:fresh-renamed >/dev/null
+assert_eq "same-project" "$(jq -r '.repo_config["fresh-renamed"].note' "$tmp_root/tools/box/project.json")" "repo config follows same-project rename"
+assert_eq "$tmp_root/tools/box/repos/fresh-renamed" "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:fresh-renamed)" "same-project rename refreshes lookup"
+
+PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:collision-source" >/dev/null
+jq '.repo_config["collision-source"] = {note: "source"}
+  | .repo_config.reserved = {note: "orphan"}' "$tmp_root/tools/box/project.json" >"$tmp_root/tools/box/project.tmp"
+mv "$tmp_root/tools/box/project.tmp" "$tmp_root/tools/box/project.json"
+assert_fails "repo move refuses config collision before moving files" env PRO_ROOT="$tmp_root" "$pro_bin" move repo tools/box:collision-source tools/box:reserved
+test -d "$tmp_root/tools/box/repos/collision-source"
+test ! -e "$tmp_root/tools/box/repos/reserved"
+jq 'del(.repo_config.reserved)' "$tmp_root/tools/box/project.json" >"$tmp_root/tools/box/project.tmp"
+mv "$tmp_root/tools/box/project.tmp" "$tmp_root/tools/box/project.json"
+
 # pro mk repo without --no-git skips git-init.
 PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:bare" --no-git >/dev/null
 test -d "$tmp_root/tools/box/repos/bare"
 test ! -d "$tmp_root/tools/box/repos/bare/.git"
+assert_eq "$tmp_root/tools/box/repos/bare" "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:bare)" "filesystem inventory includes --no-git repo"
 
 # pro mk repo from inside a project uses current project.
 (cd "$tmp_root/tools/box" && PRO_ROOT="$tmp_root" "$pro_bin" mk repo here >/dev/null)
@@ -450,18 +480,20 @@ ipv6_default_sync_out=$(
 )
 test "$ipv6_default_sync_out" = "$remote_home/Projects/net/syncdefault/repos/main"
 
-t_group "index refresh"
+t_group "automatic index refresh"
 
 # pro mk repo refuses to clobber existing repos.
-assert_fails "mk repo refuses existing repo" env PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh"
+assert_fails "mk repo refuses existing repo" env PRO_ROOT="$tmp_root" "$pro_bin" mk repo "tools/box:fresh-renamed"
 
-# Manually dropped repo is invisible until --refresh.
+# A manually dropped repo is visible to the next lookup without maintenance.
+sleep 1
 mkdir -p "$tmp_root/tools/box/repos/dropped"
 git -C "$tmp_root/tools/box/repos/dropped" init -q
-PRO_ROOT="$tmp_root" "$pro_bin" index >/dev/null
-assert_fails "manual repo hidden before refresh" env PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped
+assert_eq "$tmp_root/tools/box/repos/dropped" "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped)" "manual repo triggers lazy refresh"
+
+# The compatibility surface and the explicit cache surface both remain usable.
 PRO_ROOT="$tmp_root" "$pro_bin" index --refresh >/dev/null
-test "$(PRO_ROOT="$tmp_root" "$pro_bin" path r:dropped)" = "$tmp_root/tools/box/repos/dropped"
+assert_eq "$index_file" "$(PRO_ROOT="$tmp_root" "$pro_bin" cache rebuild)" "cache rebuild prints rebuilt path"
 
 t_group "tmp"
 
@@ -868,6 +900,16 @@ case "$atomic_tmp" in
 esac
 rm -f "$atomic_tmp"
 
+# Root repair skips unrelated non-slug directories instead of aborting all
+# valid areas.
+messy_root="$tmp_root/messy-root"
+mkdir -p "$messy_root/Bad Dir" "$messy_root/good/project/repos/repo"
+git -C "$messy_root/good/project/repos/repo" init -q -b main
+messy_log="$tmp_root/messy.log"
+PRO_ROOT="$messy_root" "$pro_bin" fix "$messy_root" >/dev/null 2>"$messy_log"
+test -f "$messy_root/good/project/project.json"
+assert_grep "skipping non-area directory: $messy_root/Bad Dir" "$messy_log" "root fix skips non-slug directories"
+
 doctor_root="$tmp_root/doctor-root"
 doctor_a="$doctor_root/doctor-a"
 doctor_b="$doctor_root/doctor-b"
@@ -883,16 +925,42 @@ PRO_ROOT="$doctor_root" "$pro_bin" fix "$doctor_b/mismatch" >/dev/null
 doctor_healthy=$(PRO_ROOT="$doctor_root" "$pro_bin" doctor)
 assert_empty "$doctor_healthy" "doctor reports nothing for healthy tree"
 
+# Schema-1 repo inventory is migrated into durable schema-2 repo_config.
+jq '.schema = 1
+  | .repos = [{name: "vanish", path: "repos/vanish", branch: "main", head: "abc123", pools: [{name: "warm", branch: "main", maxOccupancy: 1, maxSize: 32}]}]
+  | del(.repo_config)' "$doctor_a/missing/project.json" >"$doctor_a/missing/project.tmp"
+mv "$doctor_a/missing/project.tmp" "$doctor_a/missing/project.json"
+doctor_log="$tmp_root/doctor.log"
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
+if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a/missing" >"$doctor_log"; then
+  _t_fail "doctor reports legacy project metadata"
+fi
+assert_grep $'legacy project metadata\t'"$doctor_a/missing/project.json" "$doctor_log" "doctor suggests migration"
+PRO_ROOT="$doctor_root" "$pro_bin" fix "$doctor_a/missing" >/dev/null
+assert_eq "2" "$(jq -r '.schema' "$doctor_a/missing/project.json")" "fix migrates legacy project schema"
+assert_eq "warm" "$(jq -r '.repo_config.vanish.pools[0].name' "$doctor_a/missing/project.json")" "fix preserves legacy pool config"
+assert_eq "false" "$(jq 'has("repos")' "$doctor_a/missing/project.json")" "fix removes legacy derived inventory"
+doctor_healthy=$(PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a/missing")
+assert_empty "$doctor_healthy" "zero-member pool is healthy and silent"
+
 rm -rf "$doctor_a/missing/repos/vanish"
 mkdir -p "$doctor_a/missing/repos/ghost"
 git -C "$doctor_a/missing/repos/ghost" init -q -b main
-doctor_log="$tmp_root/doctor.log"
+# Out-of-band changes are immediately reflected in lookup, while durable config
+# for the old name remains for explicit reconciliation.
+assert_eq "$doctor_a/missing/repos/ghost" "$(PRO_ROOT="$doctor_root" "$pro_bin" path r:ghost)" "doctor fixture repo is auto-indexed"
+assert_fails "removed repo disappears automatically" env PRO_ROOT="$doctor_root" "$pro_bin" path r:vanish
+PRO_ROOT="$doctor_root" "$pro_bin" fix "$doctor_a/missing" >/dev/null
+assert_eq "warm" "$(jq -r '.repo_config.vanish.pools[0].name' "$doctor_a/missing/project.json")" "fix never drops orphaned config"
 T_ASSERTIONS=$((T_ASSERTIONS + 1))
 if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a" >"$doctor_log"; then
   _t_fail "doctor rejects broken area"
 fi
-assert_grep $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log" "doctor reports missing repo"
-assert_grep $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log" "doctor reports unregistered repo"
+assert_grep $'orphaned repo config\t'"$doctor_a/missing/project.json"$'\tvanish' "$doctor_log" "doctor reports orphaned repo config"
+T_ASSERTIONS=$((T_ASSERTIONS + 1))
+if grep -F -q "unregistered repo" "$doctor_log"; then
+  _t_fail "filesystem-derived repo is never reported as unregistered"
+fi
 
 jq '.id = "wrong-area"' "$doctor_b/area.json" >"$doctor_b/area.tmp"
 mv "$doctor_b/area.tmp" "$doctor_b/area.json"
@@ -909,8 +977,7 @@ T_ASSERTIONS=$((T_ASSERTIONS + 1))
 if PRO_ROOT="$doctor_root" "$pro_bin" doctor "$doctor_a" >"$doctor_log"; then
   _t_fail "doctor rejects broken scoped area"
 fi
-assert_grep $'missing repo\t'"$doctor_a/missing/repos/vanish" "$doctor_log" "scoped doctor reports missing repo"
-assert_grep $'unregistered repo\t'"$doctor_a/missing/repos/ghost" "$doctor_log" "scoped doctor reports unregistered repo"
+assert_grep $'orphaned repo config\t'"$doctor_a/missing/project.json"$'\tvanish' "$doctor_log" "scoped doctor reports orphaned config"
 T_ASSERTIONS=$((T_ASSERTIONS + 1))
 if grep -F -q "$doctor_b" "$doctor_log"; then
   _t_fail "doctor area scope does not leak outside target"

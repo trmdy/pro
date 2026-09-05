@@ -48,7 +48,7 @@ source "$HOME/.local/lib/pro/shell/pro.zsh"
 
 ```bash
 pro init [path]          # create or repair metadata for the current area/project
-pro fix [path]           # repair metadata and refresh repos
+pro fix [path]           # repair/migrate metadata; repos are read from disk
 pro mk area NAME         # create an area
 pro mk project NAME      # create a project in the current area
 pro mk repo [[area:]project:]NAME [--no-git]
@@ -57,9 +57,8 @@ pro mk NAME              # auto-detect: inside an area creates a project;
                          # inside a project (or its repos/ dir) creates a repo
 pro ls [areas|projects|repos]
 pro path QUERY           # print a matching area/project/repo path
-pro index [--refresh]    # rebuild ~/Projects/_system/index.jsonl;
-                         # --refresh also re-scans repos/ on disk into project.json
-pro doctor               # report obvious metadata issues
+pro doctor [path]        # report metadata/configuration issues without changing them
+pro cache rebuild        # force-rebuild the normally automatic lookup cache
 pro migrate plan TARGET  # preview migration from ~/Code/<owner>--<project>
 pro migrate apply TARGET # move the old workspace into ~/Projects
 pro move project SRC DST # move project to area/project
@@ -100,6 +99,47 @@ pro cd oss:pro:pro    # area:project:repo
 Tab completion in the zsh wrapper surfaces all forms.
 
 `jq` is required for JSON reads and writes.
+
+## Metadata and automatic indexing
+
+The folder tree is the source of truth for repository inventory. Every
+immediate, slug-named directory under `AREA/PROJECT/repos/` is a repository,
+including repositories created with `--no-git`. `project.json` stores only
+deliberate project and per-repository configuration; it does not duplicate the
+directory inventory:
+
+```json
+{
+  "schema": 2,
+  "id": "oss/pro",
+  "area": "oss",
+  "project": "pro",
+  "repo_config": {
+    "pro": {
+      "pools": []
+    }
+  }
+}
+```
+
+`pro ls`, `pro path`, `pro cd`, and other lookup commands maintain
+`$PRO_ROOT/_system/index.jsonl` lazily. They rebuild it when area/project
+metadata changes, when a project is added or removed, or when a `repos/`
+directory gains, loses, or renames a child. Cache rebuilds use a lock and an
+atomic file replacement, so concurrent readers never observe a partial index.
+They do not inspect Git branch, HEAD, dirty state, or remotes; commands that
+need volatile Git state calculate it on demand.
+
+As a result, cloning or moving a repository directly under `repos/` is visible
+to the next lookup without running a maintenance command. `pro cache rebuild`
+is an expert/debug escape hatch. The legacy `pro index [--refresh|--force]`
+surface remains as a compatibility alias but is no longer needed in normal
+workflows.
+
+`pro fix` creates missing metadata and migrates schema-1 `repos[].pools`
+configuration into schema-2 `repo_config`; it never rewrites repository
+inventory. If a repository was renamed outside Pro, its old configuration is
+preserved as an orphan for `pro doctor` to report rather than silently deleted.
 
 ## Migration
 
@@ -207,11 +247,10 @@ target (replacing the wt process).
 
 A pool is a named set of checkouts of one repo, kept on a base branch, so a
 clean working copy is always one command away. Pool config lives in
-`project.json` under `repos[].pools[]` (`{name, branch, maxOccupancy,
+`project.json` under `repo_config.<repo>.pools[]` (`{name, branch, maxOccupancy,
 maxSize, minFree?}`); the members are ordinary checkouts named
 `checkouts/<repo>/<pool>-<n>`. Membership is derived from the directory name
-— folder-native, so there is no member registry to drift — and `pro fix`
-preserves pool config when it re-scans repos.
+— folder-native, so there is no member registry to drift.
 
 ```bash
 pro pool                       # list pools with per-member branch + dirty state
@@ -260,8 +299,9 @@ member	<repo>	<pool>	<n>	<path>	<branch>	<dirty>	<ahead>	<behind>
 (hive's daemon pre-extends a pool whose free count dips below it).
 
 `pro doctor` validates pool config (slug names, branch, numeric limits,
-duplicates) and flags member directories that are not git repos; a pool with
-zero members is reported as info, not an error.
+duplicates), flags member directories that are not git repos, and reports
+per-repository configuration whose repository directory no longer exists. A
+pool with zero members is valid and produces no diagnostic.
 
 ## Sync, Pull, and Build
 

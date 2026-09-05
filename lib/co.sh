@@ -123,8 +123,6 @@ cmd_co_create() {
     git -C "$co_dir" checkout "$branch" >&2 || die "branch not found: $branch"
   fi
 
-  refresh_project_repos "$area" "$project" >/dev/null
-  build_index --quiet
   branch_name=$(git -C "$co_dir" symbolic-ref --short HEAD 2>/dev/null || printf '')
   _finalize_target "$co_dir" "$branch_name" "$exec_cmd"
 }
@@ -211,8 +209,6 @@ cmd_co_delete() {
     trashed=$(trash_path "$co_dir" "co-${project}-${repo}-${name}")
     printf 'trashed: %s\n' "$trashed"
   fi
-  refresh_project_repos "$area" "$project" >/dev/null
-  build_index --quiet
 }
 
 # Fetch + ff-only sync of one checkout. Refuses dirty or detached state.

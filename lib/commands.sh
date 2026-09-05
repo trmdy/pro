@@ -20,7 +20,7 @@ cmd_init() {
   esac
 }
 
-cmd_fix() {
+_fix_path() {
   local target="${1:-$PWD}" ctx kind area project root area_dir child child_name
   ctx=$(context_for "$target")
   IFS=$'\t' read -r kind area project _ <<<"$ctx" || true
@@ -28,7 +28,12 @@ cmd_fix() {
   case "$kind" in
     root)
       find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -print | sort | while IFS= read -r child; do
-        cmd_fix "$child"
+        child_name=$(basename "$child")
+        if ! is_slug "$child_name"; then
+          printf 'pro: warning: skipping non-area directory: %s\n' "$child" >&2
+          continue
+        fi
+        _fix_path "$child"
       done
       ;;
     area)
@@ -38,49 +43,54 @@ cmd_fix() {
         child_name=$(basename "$child")
         is_slug "$child_name" || continue
         ensure_project "$area" "$child_name"
-        refresh_project_repos "$area" "$child_name"
       done
       printf '%s\n' "$area_dir"
       ;;
     project)
-      refresh_project_repos "$area" "$project"
+      ensure_project "$area" "$project"
       printf '%s\n' "$root/$area/$project"
       ;;
   esac
 }
 
+cmd_fix() {
+  [ "$#" -le 1 ] || die "usage: pro fix [path]"
+  _fix_path "${1:-$PWD}"
+  build_index --quiet
+}
+
 cmd_index() {
-  local refresh=0
+  local force=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      -r|--refresh) refresh=1; shift ;;
+      -r|--refresh|-f|--force) force=1; shift ;;
       --) shift; break ;;
       -?*) die "unknown index flag: $1" ;;
       *)   die "unknown index argument: $1" ;;
     esac
   done
 
-  if [ "$refresh" -eq 1 ]; then
-    local root file project_dir project_name area
-    root=$(root_path)
-    find "$root" -mindepth 3 -maxdepth 3 -name project.json \
-      -not -path "$root/_*" -not -path "$root/.*" -print 2>/dev/null \
-      | sort \
-      | while IFS= read -r file; do
-          project_dir=$(dirname "$file")
-          project_name=$(basename "$project_dir")
-          area=$(basename "$(dirname "$project_dir")")
-          if ! ( refresh_project_repos "$area" "$project_name" ); then
-            printf 'pro: skipped %s/%s during refresh\n' "$area" "$project_name" >&2
-          fi
-        done
-  fi
-
-  if [ "$refresh" -eq 1 ]; then
+  if [ "$force" -eq 1 ]; then
     build_index --force
   else
     build_index
   fi
+}
+
+cmd_cache() {
+  local sub="${1:-}"
+  [ "$#" -gt 0 ] && shift || true
+  case "$sub" in
+    rebuild)
+      [ "$#" -eq 0 ] || die "usage: pro cache rebuild"
+      build_index --force
+      ;;
+    path)
+      [ "$#" -eq 0 ] || die "usage: pro cache path"
+      printf '%s/_system/index.jsonl\n' "$(root_path)"
+      ;;
+    *) die "usage: pro cache rebuild | pro cache path" ;;
+  esac
 }
 
 cmd_ls() {
@@ -316,15 +326,14 @@ cmd_mk_repo() {
     git -C "$repo_dir" init -q
   fi
 
-  refresh_project_repos "$area" "$project"
   build_index --quiet
 
   printf '%s\n' "$repo_dir"
 }
 
 cmd_doctor() {
-  local target="${1:-$(root_path)}" root ctx kind found=0 projects_tmp dir area project project_dir file id expected repos_dir repo_name repo_path repo_dir repo_rel
-  local pool_repo pool_name pool_branch pool_occ pool_max pool_dir pool_count
+  local target="${1:-$(root_path)}" root ctx kind found=0 projects_tmp dir area project project_dir file id expected repos_dir repo_name repo_dir schema
+  local pool_repo pool_name pool_branch pool_occ pool_max pool_minfree pool_dir
   root=$(root_path)
   ctx=$(context_for "$target")
   IFS=$'\t' read -r kind area project project_dir <<<"$ctx" || true
@@ -400,36 +409,47 @@ cmd_doctor() {
       found=1
     fi
 
-    while IFS=$'\t' read -r repo_name repo_path; do
-      if [ -n "$repo_path" ]; then
-        case "$repo_path" in
-          /*) repo_dir="$repo_path" ;;
-          *) repo_dir="$project_dir/$repo_path" ;;
-        esac
-      else
-        repo_dir="$repos_dir/$repo_name"
-      fi
-      if [ ! -d "$repo_dir" ]; then
-        printf 'missing repo\t%s\n' "$repo_dir"
-        found=1
-      fi
-    done < <(jq -r '.repos[]? | [(.name // ""), (.path // "")] | @tsv' "$file")
+    schema=$(jq -r '.schema // 1' "$file")
+    if [ "$schema" != 2 ]; then
+      printf 'legacy project metadata\t%s\trun: pro fix %s\n' "$file" "$project_dir"
+      found=1
+    fi
+
+    if [ ! -d "$repos_dir" ]; then
+      printf 'missing repos directory\t%s\n' "$repos_dir"
+      found=1
+    fi
 
     if [ -d "$repos_dir" ]; then
       while IFS= read -r repo_dir; do
-        if git -C "$repo_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-          repo_name=$(basename "$repo_dir")
-          repo_rel="repos/$repo_name"
-          if ! jq -e --arg name "$repo_name" --arg path "$repo_rel" 'any(.repos[]?; (.name == $name) or (.path == $path))' "$file" >/dev/null; then
-            printf 'unregistered repo\t%s\n' "$repo_dir"
-            found=1
-          fi
+        repo_name=$(basename "$repo_dir")
+        if ! is_slug "$repo_name"; then
+          printf 'invalid repo name\t%s\n' "$repo_dir"
+          found=1
         fi
       done < <(find "$repos_dir" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort)
     fi
 
+    while IFS= read -r repo_name; do
+      [ -n "$repo_name" ] || continue
+      if ! is_slug "$repo_name"; then
+        printf 'invalid repo config name\t%s\t%s\n' "$file" "$repo_name"
+        found=1
+      elif [ ! -d "$repos_dir/$repo_name" ]; then
+        printf 'orphaned repo config\t%s\t%s\n' "$file" "$repo_name"
+        found=1
+      fi
+    done < <(jq -r '
+      def legacy_repo_config:
+        reduce (.repos[]? | select((.name // "") != "")) as $repo ({};
+          ($repo | del(.name, .path, .remote, .branch, .head)) as $config
+          | if ($config | length) == 0 then . else .[$repo.name] = $config end
+        );
+      (legacy_repo_config * (.repo_config // {})) | keys[]
+    ' "$file" 2>/dev/null)
+
     # Checkout pools: validate config and the <pool>-<n> member convention.
-    # A pool with zero members is informational, not an error.
+    # A pool with zero members is valid and intentionally silent.
     while IFS=$'\t' read -r pool_repo pool_name pool_branch pool_occ pool_max pool_minfree; do
       [ -n "$pool_repo" ] || continue
       if [ -z "$pool_name" ] || ! is_slug "$pool_name"; then
@@ -453,20 +473,21 @@ cmd_doctor() {
         -) ;;
         ''|*[!0-9]*|0) printf 'invalid pool minFree\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"; found=1 ;;
       esac
-      pool_count=0
       while IFS=$'\t' read -r _ pool_dir; do
         [ -n "$pool_dir" ] || continue
-        pool_count=$((pool_count + 1))
         if ! git -C "$pool_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
           printf 'pool member not a git repo\t%s\n' "$pool_dir"
           found=1
         fi
       done < <(_pool_members "$area" "$project" "$pool_repo" "$pool_name")
-      if [ "$pool_count" -eq 0 ]; then
-        printf 'pool has no members (info)\t%s\t%s:%s\n' "$project_dir" "$pool_repo" "$pool_name"
-      fi
     done < <(jq -r '
-      .repos[]? | .name as $r | .pools[]?
+      def legacy_repo_config:
+        reduce (.repos[]? | select((.name // "") != "")) as $repo ({};
+          ($repo | del(.name, .path, .remote, .branch, .head)) as $config
+          | if ($config | length) == 0 then . else .[$repo.name] = $config end
+        );
+      (legacy_repo_config * (.repo_config // {}))
+      | to_entries[] | .key as $r | .value.pools[]?
       | [$r, (.name // ""), (.branch // ""), (.maxOccupancy // 1 | tostring), (.maxSize // 32 | tostring), (.minFree // "-" | tostring)]
       | @tsv
     ' "$file" 2>/dev/null)
@@ -476,8 +497,14 @@ cmd_doctor() {
       printf 'duplicate pool\t%s\t%s:%s\n' "$file" "$pool_repo" "$pool_name"
       found=1
     done < <(jq -r '
-      .repos[]? | .name as $r
-      | ((.pools // []) | group_by(.name) | .[] | select(length > 1) | [$r, (.[0].name // "")] | @tsv)
+      def legacy_repo_config:
+        reduce (.repos[]? | select((.name // "") != "")) as $repo ({};
+          ($repo | del(.name, .path, .remote, .branch, .head)) as $config
+          | if ($config | length) == 0 then . else .[$repo.name] = $config end
+        );
+      (legacy_repo_config * (.repo_config // {}))
+      | to_entries[] | .key as $r
+      | ((.value.pools // []) | group_by(.name) | .[] | select(length > 1) | [$r, (.[0].name // "")] | @tsv)
     ' "$file" 2>/dev/null)
   done <"$projects_tmp"
 
@@ -528,7 +555,6 @@ cmd_migrate_apply() {
 
   mv "$source" "$dest"
   write_migrated_project_json "$dest" "$area" "$project" "$legacy"
-  refresh_project_repos "$area" "$project"
   build_index --quiet
 
   if [ "$keep_link" = true ]; then
@@ -582,7 +608,6 @@ cmd_move_project() {
     die "failed to write $new_path/project.json"
   fi
   mv "$tmp" "$new_path/project.json"
-  refresh_project_repos "$new_area" "$new_project"
   build_index --quiet
 
   jq -n --arg from "$src_path" --arg to "$new_path" --arg id "$new_area/$new_project" '{
@@ -608,10 +633,10 @@ cmd_move_repo() {
 
   [ "$src_path" != "$dest_path" ] || die "source and destination are the same"
   [ -e "$dest_path" ] && die "destination repo already exists: $dest_path"
+  check_project_repo_config_move "$src_area" "$src_project" "$src_name" "$dest_area" "$dest_project" "$dest_name"
   mkdir -p "$dest_project_path/repos"
   mv "$src_path" "$dest_path"
-  refresh_project_repos "$src_area" "$src_project"
-  refresh_project_repos "$dest_area" "$dest_project"
+  move_project_repo_config "$src_area" "$src_project" "$src_name" "$dest_area" "$dest_project" "$dest_name"
   build_index --quiet
 
   jq -n --arg from "$src_path" --arg to "$dest_path" --arg repo "$dest_name" --arg project "$dest_area/$dest_project" '{

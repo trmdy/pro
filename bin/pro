@@ -53,7 +53,7 @@ pro - project folders for humans and tools
 
 Usage:
   pro init [path]          Create or repair area/project metadata for path
-  pro fix [path]           Repair metadata and refresh repo inventory
+  pro fix [path]           Repair metadata; repo inventory is filesystem-derived
   pro mk area <name>       Create an area under $PRO_ROOT
   pro mk project <name>    Create a project in the current area
   pro mk repo [[area:]project:]<name> [--no-git]
@@ -71,10 +71,9 @@ Usage:
                            Same resolution as `pro path`; with no query, goes
                            to $PRO_ROOT. Source shell/pro.zsh for real cd.
   pro back                 Print current repo's canonical primary path
-  pro doctor [path]        Report obvious metadata issues
-  pro index [--refresh]    Rebuild $PRO_ROOT/_system/index.jsonl. With
-                           --refresh, also re-scan each project's repos/
-                           dir into project.json before indexing.
+  pro doctor [path]        Report obvious metadata/configuration issues
+  pro cache rebuild        Force-rebuild the automatically managed lookup cache
+  pro cache path           Print the lookup cache path
   pro migrate plan TARGET  Preview migration from old ~/Code workspace
   pro migrate apply TARGET Move old workspace into ~/Projects
   pro move project SRC DST Move project to area/project (alias: mv)
@@ -119,6 +118,8 @@ main() {
     cd) cmd_cd "$@" ;;
     back) cmd_back "$@" ;;
     doctor) cmd_doctor "$@" ;;
+    cache) cmd_cache "$@" ;;
+    # Compatibility/debug surface. Normal commands refresh the cache lazily.
     index) cmd_index "$@" ;;
     migrate) cmd_migrate "$@" ;;
     move|mv) cmd_move "$@" ;;

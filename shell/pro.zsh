@@ -95,9 +95,9 @@ _pro_completion_index() {
   root="${PRO_ROOT:-$HOME/Projects}"
   index="$root/_system/index.jsonl"
 
-  if [[ ! -s "$index" ]]; then
-    "$_pro_bin" index >/dev/null 2>&1 || return 1
-  fi
+  # The freshness check is cheap and also notices out-of-band changes under
+  # repos/, so completion never reads a known-stale inventory.
+  "$_pro_bin" index >/dev/null 2>&1 || return 1
 
   command -v jq >/dev/null 2>&1 || return 1
   [[ -s "$index" ]] || return 1
@@ -172,14 +172,14 @@ _pro_completion() {
 
   commands=(
     'init:create or repair metadata for the current area/project'
-    'fix:repair metadata and refresh repo inventory'
+    'fix:repair or migrate project metadata'
     'mk:create an area or project'
     'ls:list areas, projects, or repos'
     'path:print a matching area/project/repo path'
     'cd:change directory to an area, project, or repo'
     'back:go to the current repo canonical primary checkout'
-    'doctor:report obvious metadata issues'
-    'index:rebuild the project index'
+    'doctor:report metadata and configuration issues'
+    'cache:inspect or force-rebuild the automatic lookup cache'
     'migrate:plan or apply migration from old ~/Code workspaces'
     'move:move projects between areas or repos between projects'
     'wt:manage git worktrees beside repos/'
@@ -280,8 +280,11 @@ _pro_completion() {
         _pro_complete_targets pro-repo-targets 'project:name' "${repo_targets[@]}"
       fi
       ;;
+    cache)
+      _values 'cache command' 'rebuild[force-rebuild the lookup cache]' 'path[print the cache path]'
+      ;;
     index)
-      _values 'index flag' '--refresh[re-scan repos/* into project.json before indexing]'
+      _values 'index flag' '--force[force a rebuild]' '--refresh[compatibility alias for --force]'
       ;;
     migrate)
       if (( CURRENT == 3 )); then

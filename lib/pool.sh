@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # `pro pool` — named pools of long-lived checkouts beside a project's repos/.
-# Pool config lives in project.json under repos[].pools[]; the members are the
+# Pool config lives in project.json under repo_config.<repo>.pools[]; members are
 # checkouts/<repo>/<pool>-<n> directories. Membership is derived from the
 # directory name (folder-native): any checkout named <pool>-<n> with a purely
 # numeric <n> belongs to pool <pool>. Numbering is monotonic — the next member
@@ -60,7 +60,14 @@ _pool_records() {
   local file
   file=$(_pool_project_file "$1" "$2")
   [ -f "$file" ] || return 0
-  jq -c --arg repo "$3" '.repos[]? | select(.name == $repo) | .pools[]?' "$file" 2>/dev/null
+  jq -c --arg repo "$3" '
+    def legacy_repo_config:
+      reduce (.repos[]? | select((.name // "") != "")) as $item ({};
+        ($item | del(.name, .path, .remote, .branch, .head)) as $config
+        | if ($config | length) == 0 then . else .[$item.name] = $config end
+      );
+    ((legacy_repo_config * (.repo_config // {}))[$repo].pools // [])[]
+  ' "$file" 2>/dev/null
 }
 
 # One pool record by name; prints it, or returns 1 when not configured.
@@ -73,39 +80,43 @@ _pool_record() {
 
 # Insert or replace a pool record on the repo's entry in project.json.
 _pool_write() {
-  local area="$1" project="$2" repo="$3" record="$4" file tmp
+  local area="$1" project="$2" repo="$3" record="$4" file tmp lock
+  ensure_project "$area" "$project"
   file=$(_pool_project_file "$area" "$project")
   [ -f "$file" ] || die "missing project.json: $file"
+  file_lock_acquire "$file" lock
   tmp=$(tmpfile_for "$file")
   if ! jq --arg repo "$repo" --argjson pool "$record" '
-    .repos = [ .repos[]?
-      | if .name == $repo
-        then .pools = ([ .pools[]? | select(.name != $pool.name) ] + [$pool])
-        else . end ]
+    .repo_config[$repo] = (.repo_config[$repo] // {})
+    | .repo_config[$repo].pools = ([ .repo_config[$repo].pools[]? | select(.name != $pool.name) ] + [$pool])
   ' "$file" >"$tmp"; then
     rm -f "$tmp"
     die "failed to write $file"
   fi
   mv "$tmp" "$file"
+  file_lock_release "$lock"
 }
 
 # Remove a pool record (all entries with that name) from the repo's entry.
 _pool_erase() {
-  local area="$1" project="$2" repo="$3" name="$4" file tmp
+  local area="$1" project="$2" repo="$3" name="$4" file tmp lock
+  ensure_project "$area" "$project"
   file=$(_pool_project_file "$area" "$project")
   [ -f "$file" ] || die "missing project.json: $file"
+  file_lock_acquire "$file" lock
   tmp=$(tmpfile_for "$file")
   if ! jq --arg repo "$repo" --arg name "$name" '
-    .repos = [ .repos[]?
-      | if .name == $repo
-        then (.pools = [ .pools[]? | select(.name != $name) ]
-              | if .pools == [] then del(.pools) else . end)
-        else . end ]
+    if .repo_config[$repo] == null then .
+    else .repo_config[$repo].pools = [ .repo_config[$repo].pools[]? | select(.name != $name) ]
+      | if .repo_config[$repo].pools == [] then del(.repo_config[$repo].pools) else . end
+      | if (.repo_config[$repo] | length) == 0 then del(.repo_config[$repo]) else . end
+    end
   ' "$file" >"$tmp"; then
     rm -f "$tmp"
     die "failed to write $file"
   fi
   mv "$tmp" "$file"
+  file_lock_release "$lock"
 }
 
 # Member checkouts of POOL, sorted by n ascending. Output: n<TAB>path.
@@ -261,7 +272,7 @@ cmd_pool_create() {
   primary="$(root_path)/$area/$project/repos/$repo"
   [ -d "$primary/.git" ] || [ -f "$primary/.git" ] || die "$primary is not a git repo"
 
-  refresh_project_repos "$area" "$project" >/dev/null
+  ensure_project "$area" "$project" >/dev/null
   if _pool_record "$area" "$project" "$repo" "$name" >/dev/null; then
     die "pool already exists: $repo:$name"
   fi
@@ -393,7 +404,6 @@ cmd_pool_delete() {
   fi
 
   _pool_erase "$area" "$project" "$repo" "$name"
-  refresh_project_repos "$area" "$project" >/dev/null
   build_index --quiet
   printf 'deleted pool %s:%s\n' "$repo" "$name" >&2
 }

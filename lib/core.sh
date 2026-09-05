@@ -24,6 +24,62 @@ tmpfile_for() {
   mktemp "$dir/.pro-tmp.XXXXXX"
 }
 
+# mkdir-based locks keep read-modify-write JSON updates and index rebuilds from
+# trampling each other. They need no non-stock macOS utilities and are released
+# on normal exit and common termination signals.
+declare -a _PRO_HELD_LOCKS=()
+_PRO_LOCK_TRAPS_INSTALLED="${_PRO_LOCK_TRAPS_INSTALLED:-0}"
+
+_release_file_lock_if_owned() {
+  local lock="$1" owner=""
+  [ -f "$lock/owner" ] && owner=$(sed -n '1p' "$lock/owner" 2>/dev/null || true)
+  [ "$owner" = "$$" ] || return 0
+  rm -f "$lock/owner"
+  rmdir "$lock" 2>/dev/null || true
+}
+
+_release_all_file_locks() {
+  local lock
+  for lock in "${_PRO_HELD_LOCKS[@]}"; do
+    _release_file_lock_if_owned "$lock"
+  done
+}
+
+file_lock_acquire() {
+  local target="$1" outvar="$2" lock_dir attempts=0
+  lock_dir="$target.pro-lock"
+  while ! mkdir "$lock_dir" 2>/dev/null; do
+    local owner=""
+    [ -f "$lock_dir/owner" ] && owner=$(sed -n '1p' "$lock_dir/owner" 2>/dev/null || true)
+    case "$owner" in
+      ''|*[!0-9]*) ;;
+      *)
+        if ! kill -0 "$owner" 2>/dev/null; then
+          rm -f "$lock_dir/owner"
+          rmdir "$lock_dir" 2>/dev/null || true
+          continue
+        fi
+        ;;
+    esac
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 200 ] || die "timed out waiting for lock: $lock_dir"
+    sleep 0.05
+  done
+  printf '%s\n' "$$" >"$lock_dir/owner"
+  _PRO_HELD_LOCKS+=("$lock_dir")
+  if [ "$_PRO_LOCK_TRAPS_INSTALLED" -ne 1 ]; then
+    trap '_release_all_file_locks' EXIT
+    trap '_release_all_file_locks; exit 130' HUP INT TERM
+    _PRO_LOCK_TRAPS_INSTALLED=1
+  fi
+  printf -v "$outvar" '%s' "$lock_dir"
+}
+
+file_lock_release() {
+  local lock="$1"
+  _release_file_lock_if_owned "$lock"
+}
+
 shell_quote() {
   printf "'"
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
