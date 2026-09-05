@@ -1,31 +1,28 @@
 # shellcheck shell=bash
 # Build and validate $PRO_ROOT/_system/index.jsonl.
 
-_index_project_file_count() {
-  local root="$1"
-  find "$root" -mindepth 3 -maxdepth 3 -name project.json \
-    -not -path "$root/_*" -not -path "$root/.*" -print 2>/dev/null \
-    | wc -l | tr -d ' '
-}
-
 _index_fresh() {
-  local root="$1" index="$2" expected actual
+  local root="$1" index="$2" area file project_dir expected=0 actual
   [ -f "$index" ] || return 1
-  if find "$root" -mindepth 2 -maxdepth 3 \
-       \( -name project.json -o -name area.json \) \
-       -not -path "$root/_*" -not -path "$root/.*" \
-       -newer "$index" -print 2>/dev/null | grep -q .; then
-    return 1
-  fi
-  # Creating, deleting, or renaming an immediate child changes repos/' mtime.
-  # We intentionally do not inspect Git state here: branch/HEAD/dirty state is
-  # volatile and is computed only by commands that actually display it.
-  if find "$root" -mindepth 3 -maxdepth 3 -type d -name repos \
-       -not -path "$root/_*" -not -path "$root/.*" \
-       -newer "$index" -print 2>/dev/null | grep -q .; then
-    return 1
-  fi
-  expected=$(_index_project_file_count "$root")
+  # Stay at the workspace's metadata levels. Recursive find walks unrelated
+  # trees too, even when their paths are excluded from its output.
+  for area in "$root"/*; do
+    [ -d "$area" ] && [ ! -L "$area" ] || continue
+    case "${area##*/}" in _*) continue ;; esac
+    [ ! "$area/area.json" -nt "$index" ] || return 1
+    [ ! "$area" -nt "$index" ] || return 1
+    for file in "$area"/*/project.json; do
+      [ -f "$file" ] || continue
+      project_dir=${file%/*}
+      [ ! -L "$project_dir" ] || continue
+      expected=$((expected + 1))
+      [ ! "$file" -nt "$index" ] || return 1
+      # The parent catches removal/recreation of repos/ itself; repos/' mtime
+      # catches added, removed, or renamed immediate children, without Git IO.
+      [ ! "$project_dir" -nt "$index" ] || return 1
+      [ ! "$project_dir/repos" -nt "$index" ] || return 1
+    done
+  done
   actual=$(wc -l <"$index" 2>/dev/null | tr -d ' ')
   [ "$expected" = "$actual" ]
 }
@@ -42,7 +39,8 @@ build_index() {
     shift
   done
 
-  local root index tmp areas_tmp scan_started lock file project_dir repos_dir repos_tmp repo repo_name actual_area actual_project
+  local root index tmp areas_tmp scan_started lock area file project_dir repos_tmp repo repo_name
+  local -a area_files=() project_files=()
   root=$(root_path)
   mkdir -p "$root/_system"
   index="$root/_system/index.jsonl"
@@ -67,75 +65,90 @@ build_index() {
   tmp=$(tmpfile_for "$index")
   areas_tmp=$(tmpfile)
 
-  if find "$root" -mindepth 2 -maxdepth 2 -name area.json \
-       -not -path "$root/_*" -not -path "$root/.*" -print -quit 2>/dev/null | grep -q .; then
-    if ! find "$root" -mindepth 2 -maxdepth 2 -name area.json \
-      -not -path "$root/_*" -not -path "$root/.*" -print0 \
-      | xargs -0 cat \
-      | jq -s 'map({(.id // ""): .}) | add // {}' >"$areas_tmp"; then
-      rm -f "$tmp" "$areas_tmp" "$scan_started"
+  repos_tmp=$(tmpfile)
+
+  for area in "$root"/*; do
+    [ -d "$area" ] && [ ! -L "$area" ] || continue
+    case "${area##*/}" in _*) continue ;; esac
+    [ ! -f "$area/area.json" ] || area_files+=("$area/area.json")
+    for file in "$area"/*/project.json; do
+      [ -f "$file" ] || continue
+      [ ! -L "${file%/*}" ] || continue
+      project_files+=("$file")
+    done
+  done
+
+  if [ "${#area_files[@]}" -gt 0 ]; then
+    if ! jq -s 'map({(.id // ""): .}) | add // {}' "${area_files[@]}" >"$areas_tmp"; then
+      rm -f "$tmp" "$areas_tmp" "$repos_tmp" "$scan_started"
       die "failed to write $areas_tmp"
     fi
   else
     printf '{}\n' >"$areas_tmp"
   fi
 
-  : >"$tmp"
-  while IFS= read -r file; do
-    [ -n "$file" ] || continue
-    project_dir=$(dirname "$file")
-    repos_dir="$project_dir/repos"
-    actual_project=$(basename "$project_dir")
-    actual_area=$(basename "$(dirname "$project_dir")")
-    repos_tmp=$(tmpfile)
-    if [ -d "$repos_dir" ]; then
-      while IFS= read -r repo; do
-        [ -n "$repo" ] || continue
-        repo_name=$(basename "$repo")
+  # Emit NUL-delimited project/name pairs and encode them in one process.
+  # No subprocesses per project or repo, and paths can contain whitespace.
+  if ! {
+    for file in ${project_files[@]+"${project_files[@]}"}; do
+      project_dir=${file%/*}
+      [ -d "$project_dir/repos" ] && [ ! -L "$project_dir/repos" ] || continue
+      for repo in "$project_dir/repos"/*; do
+        [ -d "$repo" ] && [ ! -L "$repo" ] || continue
+        repo_name=${repo##*/}
         is_slug "$repo_name" || continue
-        jq -cn --arg name "$repo_name" --arg path "repos/$repo_name" '{name: $name, path: $path}'
-      done < <(find "$repos_dir" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | sort) | jq -s '.' >"$repos_tmp"
-    else
-      printf '[]\n' >"$repos_tmp"
-    fi
+        printf '%s\0%s\0' "$project_dir" "$repo_name"
+      done
+    done
+  } | jq -Rs '
+    split("\u0000") | .[:-1] as $parts
+    | reduce range(0; $parts | length; 2) as $i ({};
+        .[$parts[$i]] += [{name: $parts[$i + 1], path: ("repos/" + $parts[$i + 1])}])
+  ' >"$repos_tmp"; then
+    rm -f "$tmp" "$areas_tmp" "$repos_tmp" "$scan_started"
+    die "failed to scan repository directories"
+  fi
 
-    if ! jq -c --slurpfile areas "$areas_tmp" --slurpfile repos "$repos_tmp" \
-      --arg path "$project_dir" --arg actual_area "$actual_area" --arg actual_project "$actual_project" '
-        def legacy_repo_config:
-          reduce (.repos[]? | select((.name // "") != "")) as $repo ({};
-            ($repo | del(.name, .path, .remote, .branch, .head)) as $config
-            | if ($config | length) == 0 then . else .[$repo.name] = $config end
-          );
-        ($areas[0]) as $A
-        | (legacy_repo_config * (.repo_config // {})) as $repo_config
-        | . as $p
-        | {
-            schema: 2,
-            type: "project_index",
-            id: ($p.id // ($actual_area + "/" + $actual_project)),
-            path: $path,
-            area: ($p.area // $actual_area),
-            project: ($p.project // $actual_project),
-            name: ($p.name // ""),
-            state: ($p.state // "active"),
-            aliases: ($p.aliases // []),
-            tags: (($A[$p.area // $actual_area].default_tags // []) + ($p.tags // [])),
-            repos: ($repos[0] | map(
-              . as $repo
-              | . + (($repo_config[$repo.name] // {}) | del(.name, .path, .remote, .branch, .head))
-            ))
-          }
-      ' "$file" >>"$tmp"; then
+  : >"$tmp"
+  if [ "${#project_files[@]}" -gt 0 ]; then
+    if ! jq -c --slurpfile areas "$areas_tmp" --slurpfile repos "$repos_tmp" '
+      def legacy_repo_config:
+        reduce (.repos[]? | select((.name // "") != "")) as $repo ({};
+          ($repo | del(.name, .path, .remote, .branch, .head)) as $config
+          | if ($config | length) == 0 then . else .[$repo.name] = $config end
+        );
+      (input_filename | split("/") | .[:-1] | join("/")) as $path
+      | ($path | split("/")) as $parts
+      | $parts[-1] as $actual_project
+      | $parts[-2] as $actual_area
+      | ($areas[0]) as $A
+      | (legacy_repo_config * (.repo_config // {})) as $repo_config
+      | . as $p
+      | {
+          schema: 2,
+          type: "project_index",
+          id: ($p.id // ($actual_area + "/" + $actual_project)),
+          path: $path,
+          area: ($p.area // $actual_area),
+          project: ($p.project // $actual_project),
+          name: ($p.name // ""),
+          state: ($p.state // "active"),
+          aliases: ($p.aliases // []),
+          tags: (($A[$p.area // $actual_area].default_tags // []) + ($p.tags // [])),
+          repos: (($repos[0][$path] // []) | map(
+            . as $repo
+            | . + (($repo_config[$repo.name] // {}) | del(.name, .path, .remote, .branch, .head))
+          ))
+        }
+    ' "${project_files[@]}" >"$tmp"; then
       rm -f "$tmp" "$areas_tmp" "$repos_tmp" "$scan_started"
       die "failed to write $index"
     fi
-    rm -f "$repos_tmp"
-  done < <(find "$root" -mindepth 3 -maxdepth 3 -name project.json \
-    -not -path "$root/_*" -not -path "$root/.*" -print 2>/dev/null | sort)
+  fi
 
   touch -r "$scan_started" "$tmp"
   mv "$tmp" "$index"
-  rm -f "$areas_tmp" "$scan_started"
+  rm -f "$areas_tmp" "$repos_tmp" "$scan_started"
   file_lock_release "$lock"
   [ "$quiet" = 1 ] || printf '%s\n' "$index"
 }
