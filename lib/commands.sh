@@ -79,7 +79,7 @@ cmd_index() {
 
 cmd_cache() {
   local sub="${1:-}"
-  [ "$#" -gt 0 ] && shift || true
+  if [ "$#" -gt 0 ]; then shift; fi
   case "$sub" in
     rebuild)
       [ "$#" -eq 0 ] || die "usage: pro cache rebuild"
@@ -113,9 +113,14 @@ cmd_ls() {
           "id,name,state,count,count" \
           "$n_areas areas $dot $n_projects projects $dot $n_repos repos"
       else
-        find "$root" -mindepth 2 -maxdepth 2 -name area.json -print | sort | while IFS= read -r file; do
-          jq -r '[.id, .name, (.state // "active")] | @tsv' "$file"
-        done
+        local file
+        local -a area_files=()
+        while IFS= read -r -d '' file; do
+          area_files+=("$file")
+        done < <(find "$root" -mindepth 2 -maxdepth 2 -name area.json -print0 | sort -z)
+        if [ "${#area_files[@]}" -gt 0 ]; then
+          jq -r '[.id, .name, (.state // "active")] | @tsv' "${area_files[@]}"
+        fi
       fi
       ;;
     projects)
@@ -514,7 +519,7 @@ cmd_doctor() {
 
 cmd_migrate() {
   local sub="${1:-plan}"
-  [ $# -gt 0 ] && shift || true
+  if [ $# -gt 0 ]; then shift; fi
   case "$sub" in
     plan|preview|dry-run) cmd_migrate_plan "$@" ;;
     apply|move) cmd_migrate_apply "$@" ;;
@@ -572,7 +577,7 @@ cmd_migrate_apply() {
 
 cmd_move() {
   local sub="${1:-}"
-  [ $# -gt 0 ] && shift || true
+  if [ $# -gt 0 ]; then shift; fi
   case "$sub" in
     project) cmd_move_project "$@" ;;
     repo) cmd_move_repo "$@" ;;
@@ -582,7 +587,7 @@ cmd_move() {
 
 cmd_move_project() {
   local src="${1:-}" dest="${2:-}" record src_path old_area parsed new_area new_project new_path old_id tmp
-  [ -n "$src" ] && [ -n "$dest" ] || die "usage: pro move project SRC DST"
+  [[ -n "$src" && -n "$dest" ]] || die "usage: pro move project SRC DST"
   record=$(project_record_for "$src")
   src_path=$(printf '%s\n' "$record" | jq -r '.path')
   old_area=$(printf '%s\n' "$record" | jq -r '.area')
@@ -621,7 +626,7 @@ cmd_move_project() {
 
 cmd_move_repo() {
   local src="${1:-}" dest="${2:-}" record src_path src_area src_project src_name parsed dest_project_path dest_name dest_area dest_project dest_path
-  [ -n "$src" ] && [ -n "$dest" ] || die "usage: pro move repo SRC DST"
+  [[ -n "$src" && -n "$dest" ]] || die "usage: pro move repo SRC DST"
   record=$(repo_record_for "$src")
   src_path=$(printf '%s\n' "$record" | jq -r '.path')
   src_area=$(printf '%s\n' "$record" | jq -r '.area')

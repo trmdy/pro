@@ -146,7 +146,16 @@ _pro_pools() {
 }
 
 _pro_completion_queries() {
-  { _pro_areas; _pro_projects; _pro_repos; } | awk 'NF && !seen[$0]++'
+  local index
+  index=$(_pro_completion_index) || return
+  # Keep areas, projects, and repos in their existing order, using one snapshot.
+  jq -sr '
+    ([.[].area]
+     + [.[] | .id, .project, (.area + ":" + .project), (.aliases // [])[]]
+     + [.[] | . as $p | (.repos // [])[]
+        | .name, ($p.project + ":" + .name), ($p.area + ":" + $p.project + ":" + .name)])
+    | .[]
+  ' "$index" 2>/dev/null | awk 'NF && !seen[$0]++'
 }
 
 _pro_complete_targets() {

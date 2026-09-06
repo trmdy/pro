@@ -183,16 +183,14 @@ cmd_pool_list() {
 
 _pool_list_repo() {
   local area="$1" project="$2" repo="$3" porcelain="$4"
-  local record name branch occ max minfree members count n path mbranch dirty state ahead behind
-  _pool_records "$area" "$project" "$repo" | while IFS= read -r record; do
-    [ -n "$record" ] || continue
-    name=$(printf '%s\n' "$record" | jq -r '.name // empty')
+  local name branch occ max minfree members count n path mbranch dirty state ahead behind counts
+  # A non-whitespace separator preserves empty optional fields with Bash read.
+  _pool_records "$area" "$project" "$repo" | jq -r '
+    [(.name // ""), (.branch // ""), (.maxOccupancy // 1), (.maxSize // 32), (.minFree // "")]
+    | map(tostring) | join("\u001f")
+  ' | while IFS=$'\x1f' read -r name branch occ max minfree; do
     [ -n "$name" ] || continue
-    branch=$(printf '%s\n' "$record" | jq -r '.branch // empty')
-    occ=$(printf '%s\n' "$record" | jq -r '.maxOccupancy // 1')
-    max=$(printf '%s\n' "$record" | jq -r '.maxSize // 32')
     # minFree is optional/advisory (consumed by hive's daemon); '-' when unset.
-    minfree=$(printf '%s\n' "$record" | jq -r '.minFree // empty')
     members=$(_pool_members "$area" "$project" "$repo" "$name")
     count=0
     [ -z "$members" ] || count=$(printf '%s\n' "$members" | wc -l | tr -d ' ')
@@ -212,9 +210,12 @@ _pool_list_repo() {
       fi
       ahead='-'
       behind='-'
-      if [ -n "$branch" ] && git -C "$path" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-        ahead=$(git -C "$path" rev-list --count "origin/$branch..HEAD" 2>/dev/null || printf '%s' '-')
-        behind=$(git -C "$path" rev-list --count "HEAD..origin/$branch" 2>/dev/null || printf '%s' '-')
+      # Only porcelain displays divergence. One walk counts both sides; a
+      # missing remote ref leaves both fields unknown, as before.
+      if [ "$porcelain" -eq 1 ] && [ -n "$branch" ]; then
+        if counts=$(git -C "$path" rev-list --left-right --count "HEAD...refs/remotes/origin/$branch" 2>/dev/null); then
+          IFS=$'\t' read -r ahead behind <<<"$counts"
+        fi
       fi
       if [ "$porcelain" -eq 1 ]; then
         printf 'member\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \

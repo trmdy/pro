@@ -105,7 +105,7 @@ USAGE
 
 main() {
   local cmd="${1:-help}"
-  [ $# -gt 0 ] && shift || true
+  if [ $# -gt 0 ]; then shift; fi
   case "$cmd" in
     help|-h|--help) usage ;;
     --version|version) printf '%s\n' "$PRO_VERSION" ;;

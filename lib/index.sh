@@ -2,27 +2,31 @@
 # Build and validate $PRO_ROOT/_system/index.jsonl.
 
 _index_fresh() {
-  local root="$1" index="$2" area file project_dir expected=0 actual
+  local root="$1" index="$2" area file project_dir expected=0 actual newer
+  local -a watched=()
   [ -f "$index" ] || return 1
-  # Stay at the workspace's metadata levels. Recursive find walks unrelated
-  # trees too, even when their paths are excluded from its output.
+  # Stay at metadata levels instead of walking unrelated workspace trees.
   for area in "$root"/*; do
-    [ -d "$area" ] && [ ! -L "$area" ] || continue
+    [[ -d "$area" && ! -L "$area" ]] || continue
     case "${area##*/}" in _*) continue ;; esac
-    [ ! "$area/area.json" -nt "$index" ] || return 1
-    [ ! "$area" -nt "$index" ] || return 1
+    watched+=("$area")
+    [ ! -f "$area/area.json" ] || watched+=("$area/area.json")
     for file in "$area"/*/project.json; do
       [ -f "$file" ] || continue
       project_dir=${file%/*}
       [ ! -L "$project_dir" ] || continue
       expected=$((expected + 1))
-      [ ! "$file" -nt "$index" ] || return 1
-      # The parent catches removal/recreation of repos/ itself; repos/' mtime
-      # catches added, removed, or renamed immediate children, without Git IO.
-      [ ! "$project_dir" -nt "$index" ] || return 1
-      [ ! "$project_dir/repos" -nt "$index" ] || return 1
+      # Parents catch removal/recreation; repos/ catches child inventory changes.
+      watched+=("$file" "$project_dir")
+      [ ! -d "$project_dir/repos" ] || watched+=("$project_dir/repos")
     done
   done
+  # Stock macOS Bash compares -nt at whole-second precision. One find process
+  # retains filesystem precision without descending into any of these paths.
+  if [ "${#watched[@]}" -gt 0 ]; then
+    newer=$(find "${watched[@]}" -maxdepth 0 -newer "$index" -print -quit 2>/dev/null) || return 1
+    [ -z "$newer" ] || return 1
+  fi
   actual=$(wc -l <"$index" 2>/dev/null | tr -d ' ')
   [ "$expected" = "$actual" ]
 }
@@ -68,7 +72,7 @@ build_index() {
   repos_tmp=$(tmpfile)
 
   for area in "$root"/*; do
-    [ -d "$area" ] && [ ! -L "$area" ] || continue
+    [[ -d "$area" && ! -L "$area" ]] || continue
     case "${area##*/}" in _*) continue ;; esac
     [ ! -f "$area/area.json" ] || area_files+=("$area/area.json")
     for file in "$area"/*/project.json; do
@@ -92,9 +96,9 @@ build_index() {
   if ! {
     for file in ${project_files[@]+"${project_files[@]}"}; do
       project_dir=${file%/*}
-      [ -d "$project_dir/repos" ] && [ ! -L "$project_dir/repos" ] || continue
+      [[ -d "$project_dir/repos" && ! -L "$project_dir/repos" ]] || continue
       for repo in "$project_dir/repos"/*; do
-        [ -d "$repo" ] && [ ! -L "$repo" ] || continue
+        [[ -d "$repo" && ! -L "$repo" ]] || continue
         repo_name=${repo##*/}
         is_slug "$repo_name" || continue
         printf '%s\0%s\0' "$project_dir" "$repo_name"
